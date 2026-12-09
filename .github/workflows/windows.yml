@@ -11,8 +11,23 @@ permissions:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: VS 2022 (windows-2022)
+            os: windows-2022
+            configure: windows-vs2022
+            build: windows-release
+            artifact: AiDjWorkstation-windows-x64-vs2022
+          - name: VS 2026 (windows-latest)
+            os: windows-latest
+            configure: windows-vs2026
+            build: windows-vs2026-release
+            artifact: AiDjWorkstation-windows-x64
     steps:
       - uses: actions/checkout@v7
 
@@ -26,16 +41,16 @@ jobs:
         uses: actions/cache@v6
         with:
           path: build/windows/_deps/*-src
-          key: deps-${{ hashFiles('cmake/AidjDependencies.cmake') }}
+          key: deps-${{ matrix.os }}-${{ hashFiles('cmake/AidjDependencies.cmake') }}
 
-      - name: Configure (Visual Studio 2022, x64)
-        run: cmake --preset windows-vs2022
+      - name: Configure (MSVC, x64)
+        run: cmake --preset ${{ matrix.configure }}
 
       - name: Build (Release)
-        run: cmake --build --preset windows-release --parallel
+        run: cmake --build --preset ${{ matrix.build }} --parallel
 
       - name: Unit and integration tests
-        run: ctest --preset windows-release --parallel 4
+        run: ctest --preset ${{ matrix.build }} --parallel 4
 
       - name: GUI smoke test (launch app, load MP3, quit)
         shell: pwsh
@@ -63,5 +78,5 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: AiDjWorkstation-windows-x64
+          name: ${{ matrix.artifact }}
           path: dist/

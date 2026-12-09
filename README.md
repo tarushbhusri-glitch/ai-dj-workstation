@@ -10,11 +10,12 @@ and plays it with play/pause/stop/seek/gain through a real-time-safe engine. No 
 
 ## Build on Windows
 
-Requirements: Windows 10/11 x64, **Visual Studio 2022** (Desktop development with C++ workload),
-**CMake 3.22+** (the copy bundled with VS 2022 works), Git, and an internet connection for the first
-configure (CMake downloads JUCE 9.0.7 and Catch2 v3.16.1).
+Requirements: Windows 10/11 x64, **Visual Studio 2022 or 2026** (or the free Build Tools) with the
+"Desktop development with C++" workload, **CMake 3.22+** (the copy bundled with Visual Studio works),
+Git, and an internet connection for the first configure (CMake downloads JUCE 9.0.7 and Catch2 v3.16.1).
 
-From a "Developer PowerShell for VS 2022" in the repository root:
+From a "Developer PowerShell for VS" in the repository root (Visual Studio 2022 shown; for
+Visual Studio 2026 use the presets `windows-vs2026` / `windows-vs2026-release`):
 
 ```powershell
 cmake --preset windows-vs2022                 # configure (downloads JUCE + Catch2)
@@ -32,7 +33,7 @@ Outputs:
 Without presets (equivalent):
 
 ```powershell
-cmake -S . -B build\windows -G "Visual Studio 17 2022" -A x64
+cmake -S . -B build\windows -G "Visual Studio 17 2022" -A x64   # or "Visual Studio 18 2026"
 cmake --build build\windows --config Release --parallel
 ctest --test-dir build\windows -C Release --output-on-failure
 ```
@@ -61,7 +62,7 @@ Check playback on your speakers from the command line:
 
 ## Continuous integration
 
-`.github/workflows/windows.yml` builds and tests on `windows-latest` (VS 2022) for every push, runs a
+`.github/workflows/windows.yml` builds and tests with both VS 2022 (`windows-2022`) and VS 2026 (`windows-latest`) for every push, runs a
 GUI smoke test, and uploads `AiDjWorkstation-windows-x64` (the .exe files) as a build artifact.
 
 ## Repository layout
