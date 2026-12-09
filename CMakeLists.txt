@@ -1,0 +1,37 @@
+# AI DJ Workstation - top-level build
+# Milestone 0: foundation (app shell, audio device selection, single-file playback, tests)
+cmake_minimum_required(VERSION 3.22)
+
+project(AiDjWorkstation
+    VERSION 0.1.0
+    DESCRIPTION "AI-powered DJ workstation"
+    LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Ship a self-contained Windows .exe (no VC++ redistributable needed).
+# Must be set before any target (including JUCE and Catch2) is created.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+option(AIDJ_BUILD_TESTS "Build the unit/integration test suite" ON)
+option(AIDJ_BUILD_TOOLS "Build command-line tools (aidj_playcheck)" ON)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(AidjDependencies)   # JUCE (+ Catch2 when tests are enabled)
+include(AidjWarnings)
+
+add_subdirectory(src/core)    # Pure C++20, no JUCE: shared business logic
+add_subdirectory(src/audio)   # JUCE-backed audio engine
+add_subdirectory(src/app)     # Desktop GUI application
+
+if(AIDJ_BUILD_TOOLS)
+    add_subdirectory(src/tools)
+endif()
+
+if(AIDJ_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

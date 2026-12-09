@@ -1,0 +1,67 @@
+name: Windows build and test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tool versions
+        shell: pwsh
+        run: |
+          cmake --version
+          & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property catalog_productDisplayVersion
+
+      - name: Cache downloaded dependencies (JUCE, Catch2)
+        uses: actions/cache@v6
+        with:
+          path: build/windows/_deps/*-src
+          key: deps-${{ hashFiles('cmake/AidjDependencies.cmake') }}
+
+      - name: Configure (Visual Studio 2022, x64)
+        run: cmake --preset windows-vs2022
+
+      - name: Build (Release)
+        run: cmake --build --preset windows-release --parallel
+
+      - name: Unit and integration tests
+        run: ctest --preset windows-release --parallel 4
+
+      - name: GUI smoke test (launch app, load MP3, quit)
+        shell: pwsh
+        run: |
+          $exe = "build/windows/src/app/AiDjWorkstation_artefacts/Release/AiDjWorkstation.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test', 'smoke-report.txt', 'tests/fixtures/sine_440hz_1s.mp3' -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "App did not exit within 60 s" }
+          Get-Content smoke-report.txt
+          if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
+
+      - name: Device discovery report
+        shell: pwsh
+        run: |
+          & build/windows/src/tools/Release/aidj_playcheck.exe --list-devices
+          exit 0
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/windows/src/app/AiDjWorkstation_artefacts/Release/AiDjWorkstation.exe dist/
+          Copy-Item build/windows/src/tools/Release/aidj_playcheck.exe dist/
+          Copy-Item tests/fixtures/sine_440hz_1s.mp3 dist/
+          Copy-Item README.md dist/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AiDjWorkstation-windows-x64
+          path: dist/
