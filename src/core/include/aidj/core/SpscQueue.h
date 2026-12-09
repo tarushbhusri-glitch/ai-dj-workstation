@@ -6,16 +6,19 @@
 // constructor; push() and pop() never allocate, lock or block, so they are safe to
 // call from an audio callback.
 
-#include <array>
 #include <atomic>
 #include <cstddef>
-#include <new>
 #include <optional>
 #include <type_traits>
 #include <vector>
 
 namespace aidj::core
 {
+
+#if defined(_MSC_VER)
+ #pragma warning(push)
+ #pragma warning(disable : 4324)   // padding from alignas is intentional (avoids false sharing)
+#endif
 
 template <typename T>
 class SpscQueue
@@ -101,5 +104,9 @@ private:
     alignas (64) std::atomic<std::size_t> writeIndex { 0 };
     alignas (64) std::atomic<std::size_t> readIndex { 0 };
 };
+
+#if defined(_MSC_VER)
+ #pragma warning(pop)
+#endif
 
 } // namespace aidj::core
