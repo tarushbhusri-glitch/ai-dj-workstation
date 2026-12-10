@@ -124,6 +124,56 @@ struct WatchFolder
     std::string lastScanAt;
 };
 
+/** A DJ session (spec 13: session history). */
+struct SessionRecord
+{
+    std::int64_t id = 0;
+    std::string mode;               // "autopilot", "copilot", "manual"
+    std::string config;             // the request as the user wrote it + parsed summary
+    std::string startedAt, endedAt;
+    int userOverrides = 0;
+    int trackCount = 0;
+};
+
+struct SessionTrackRecord
+{
+    std::int64_t id = 0;
+    std::int64_t sessionId = 0;
+    std::int64_t trackId = 0;
+    int position = 0;
+    std::string startedAt, endedAt;
+    bool skipped = false;
+    std::string chosenBy;           // "ai" or "user"
+    std::string title, artist;      // joined from the track (empty if it was removed)
+};
+
+struct TransitionRecord
+{
+    std::int64_t id = 0;
+    std::int64_t sessionId = 0;
+    std::int64_t outgoingTrackId = 0, incomingTrackId = 0;
+    double exitSeconds = 0.0, entrySeconds = 0.0, durationSeconds = 0.0;
+    std::string technique;
+    std::string tempoSettings;      // e.g. "incoming x0.984, key lock"
+    double score = 0.0;
+    std::string scoreBreakdown;     // "rhythm=0.95;structure=0.9;..."
+    std::string status;             // "planned", "done", "cancelled", "overridden"
+    std::string explanation;
+    bool userOverride = false;
+    std::optional<int> rating;      // user's thumbs: 1 good, -1 bad
+    std::string createdAt;
+};
+
+struct FeedbackRecord
+{
+    std::int64_t id = 0;
+    std::string kind;               // "skip", "like", "dislike", "transition_good", "transition_bad", "manual_override"
+    std::string targetType;         // "track", "transition", "session"
+    std::int64_t targetId = 0;
+    std::string value;
+    std::string createdAt;
+};
+
 class LibraryDatabase
 {
 public:
@@ -197,6 +247,22 @@ public:
     //== Settings ================================================================
     void setSetting (const std::string& key, const std::string& value);
     [[nodiscard]] std::string setting (const std::string& key, const std::string& fallback = {});
+
+    //== Sessions, transitions and feedback (spec 13 / Part 9 learning) =============
+    std::int64_t startSession (const std::string& mode, const std::string& config);
+    void endSession (std::int64_t sessionId);
+    void addSessionOverride (std::int64_t sessionId);
+    [[nodiscard]] std::vector<SessionRecord> sessions (int limit = 100);
+    std::int64_t addSessionTrack (std::int64_t sessionId, std::int64_t trackId, const std::string& chosenBy);
+    void endSessionTrack (std::int64_t sessionTrackId, bool skipped);
+    [[nodiscard]] std::vector<SessionTrackRecord> sessionTracks (std::int64_t sessionId);
+    std::int64_t addTransition (const TransitionRecord& transition);
+    void setTransitionStatus (std::int64_t transitionId, const std::string& status);
+    void rateTransition (std::int64_t transitionId, int rating);
+    [[nodiscard]] std::vector<TransitionRecord> transitions (std::int64_t sessionId);
+    std::int64_t addFeedback (const std::string& kind, const std::string& targetType, std::int64_t targetId,
+                              const std::string& value = {});
+    [[nodiscard]] std::vector<FeedbackRecord> feedback (int limit = 1000);
 
     //== Data deletion (spec Part 15 "user-accessible data deletion") =============
     /** Removes listening history, sessions, transitions and feedback; keeps the library. */

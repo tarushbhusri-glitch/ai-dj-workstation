@@ -1,6 +1,8 @@
 #include "../audio/TestSignals.h"
 
+#include "aidj/analysis/DemoTrack.h"
 #include "aidj/control/AnalysisService.h"
+#include "aidj/control/AutoDj.h"
 #include "aidj/control/DeckController.h"
 #include "aidj/control/LibraryScanner.h"
 
@@ -268,4 +270,139 @@ TEST_CASE ("Beat-grid corrections on a deck are stored and survive reloading", "
     CHECK_THAT (stored->bpm, WithinAbs (140.0, 1e-9));
     deck.resetGrid();
     CHECK_THAT (deck.bpm(), WithinAbs (70.0, 1e-9));
+}
+
+namespace
+{
+juce::File writeDemo (const juce::File& file, double bpm, int rootMidi, bool minor, std::uint32_t seed)
+{
+    analysis::DemoTrackSpec spec;
+    spec.bpm = bpm;
+    spec.rootMidi = rootMidi;
+    spec.minor = minor;
+    spec.seed = seed;
+    spec.sections = analysis::shortDemoStructure();
+    const auto mono = analysis::renderDemoTrack (spec);
+    juce::AudioBuffer<float> buf (2, static_cast<int> (mono.size()));
+    for (int ch = 0; ch < 2; ++ch)
+        std::copy (mono.begin(), mono.end(), buf.getWritePointer (ch));
+    juce::WavAudioFormat wav;
+    file.deleteFile();
+    std::unique_ptr<juce::OutputStream> os (file.createOutputStream().release());
+    REQUIRE (os != nullptr);
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os, juce::AudioFormatWriterOptions {}
+                                                                              .withSampleRate (44100.0)
+                                                                              .withNumChannels (2)
+                                                                              .withBitsPerSample (16)));
+    REQUIRE (w != nullptr);
+    REQUIRE (w->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples()));
+    return file;
+}
+} // namespace
+
+TEST_CASE ("Autopilot plays a session: picks tracks, beat-matches transitions and records history", "[control][autodj]")
+{
+    Env env;
+    data::LibraryDatabase db (control::toStdPath (env.paths.databaseFile()));
+    control::LibraryScanner scanner (env.paths);
+    control::ScanReport report;
+    audio::TrackLoader decoder;
+    const std::array<std::tuple<const char*, double, int, bool>, 3> demos { {
+        { "Demo A.wav", 126.0, 57, true }, { "Demo B.wav", 128.0, 60, false }, { "Demo C.wav", 124.0, 52, true } } };
+    std::uint32_t seed = 1;
+    for (const auto& [name, bpm, root, minor] : demos)
+    {
+        const auto f = writeDemo (env.music.getChildFile (name), bpm, root, minor, seed++);
+        const auto id = scanner.importOne (db, f, report);
+        REQUIRE (id != 0);
+        REQUIRE (control::AnalysisService::analyseTrack (db, decoder, id));
+    }
+
+    audio::AudioEngine engine;
+    const double sr = 44100.0;
+    const int block = 512;
+    engine.prepareToPlay (block, sr);
+    control::TrackLoadService loader;
+    control::DeckController deckA (0, engine, db, loader), deckB (1, engine, db, loader);
+    control::AutoDj dj (engine, db, loader, { &deckA, &deckB });
+    dj.setSynchronousLoading (true);
+
+    const auto error = dj.start (brain::parseSessionRequest ("20 minutes of house, long blends"), control::DjMode::autopilot, 7);
+    REQUIRE (error.empty());
+    juce::AudioBuffer<float> buffer (2, block);
+    std::vector<float> rmsPerSecond;
+    double acc = 0.0;
+    int accN = 0;
+    double worstPhaseError = 0.0;
+    int mixingBlocks = 0;
+    std::int64_t lastPhaseLog = 0;
+    for (std::int64_t i = 0; i < static_cast<std::int64_t> (12 * 60 * sr / block); ++i)
+    {
+        engine.getNextAudioBlock (juce::AudioSourceChannelInfo (&buffer, 0, block));
+        for (int k = 0; k < block; ++k)
+        {
+            acc += static_cast<double> (buffer.getSample (0, k)) * buffer.getSample (0, k);
+            if (++accN == static_cast<int> (sr))
+            {
+                rmsPerSecond.push_back (static_cast<float> (std::sqrt (acc / accN)));
+                acc = 0.0;
+                accN = 0;
+            }
+        }
+        if (i % 4 == 0)
+        {
+            dj.tick();
+            const auto a = engine.snapshot (0), b = engine.snapshot (1);
+            if (a.playing && b.playing && a.gridBpm > 0.0 && b.gridBpm > 0.0)
+            {
+                // Both decks audible together: their beats must line up (sync settles within a beat).
+                ++mixingBlocks;
+                if (i - lastPhaseLog > 0)
+                {
+                    auto d = a.beatPhase - b.beatPhase;
+                    d -= std::round (d);
+                    if (mixingBlocks > 20)
+                        worstPhaseError = std::max (worstPhaseError, std::abs (d));
+                    // Tempo faders match exactly; the effective rate may differ briefly while sync corrects phase.
+                    CHECK (std::abs (a.gridBpm * a.tempoRatio - b.gridBpm * b.tempoRatio) < 0.02);
+                    CHECK (std::abs (a.effectiveBpm - b.effectiveBpm) < 0.5);
+                }
+            }
+        }
+        if (dj.status().transitionsDone >= 2 || dj.status().phase == control::AutoDjStatus::Phase::idle)
+            break;
+    }
+
+    const auto& st = dj.status();
+    INFO (st.message);
+    CHECK (st.transitionsDone >= 2);
+    CHECK (st.tracksPlayed >= 3);
+    CHECK (mixingBlocks > 0);
+    CHECK (worstPhaseError < 0.03);   // beats within 3 % of a beat (~14 ms at 128 BPM)
+
+    // The music never stopped: no silent second after the first one.
+    for (std::size_t s = 1; s < rmsPerSecond.size(); ++s)
+    {
+        INFO ("second " << s);
+        CHECK (rmsPerSecond[s] > 0.01f);
+    }
+
+    // History was recorded.
+    const auto sessions = db.sessions();
+    REQUIRE (sessions.size() == 1);
+    const auto tracks = db.sessionTracks (sessions[0].id);
+    CHECK (tracks.size() >= 3);
+    const auto transitions = db.transitions (sessions[0].id);
+    REQUIRE (transitions.size() >= 2);
+    CHECK (transitions[0].status == "done");
+    CHECK_FALSE (transitions[0].explanation.empty());
+    CHECK (transitions[0].technique == "bass-swap blend");
+    // Three different tracks: nothing repeated.
+    CHECK (tracks[0].trackId != tracks[1].trackId);
+    CHECK (tracks[1].trackId != tracks[2].trackId);
+    CHECK (tracks[0].trackId != tracks[2].trackId);
+
+    dj.emergencyStop();
+    CHECK (dj.status().phase == control::AutoDjStatus::Phase::stopped);
+    CHECK_FALSE (dj.active());
 }

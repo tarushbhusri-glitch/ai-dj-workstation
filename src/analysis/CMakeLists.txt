@@ -3,6 +3,7 @@
 # vocals estimate, sections and mixing points, each with a confidence and an algorithm version.
 add_library(aidj_analysis STATIC
     src/Analyzer.cpp
+    src/DemoTrack.cpp
     src/Features.cpp
     src/Fft.cpp
     src/KeyDetector.cpp

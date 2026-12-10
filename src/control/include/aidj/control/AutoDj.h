@@ -1,0 +1,141 @@
+#pragma once
+// The Autopilot / Co-pilot controller (spec Part 10): runs a DJ session on two decks.
+//
+//   choose next track (brain::TrackSelector) -> preload it on the free deck
+//   -> plan the transition (brain::TransitionPlanner) -> hand the engine a validated script
+//   -> the engine performs the mix on its own -> tidy up, record history, repeat.
+//
+// The audio engine never waits for this class: scripts are anchored to deck positions, so a
+// late tick() only delays bookkeeping, never the music. Safety nets: if a track ends with no
+// transition armed the next one starts immediately; Emergency stop fades the master out.
+// Message-thread object; call tick() regularly (the app does so ~20 times a second).
+
+#include "aidj/brain/TrackSelector.h"
+#include "aidj/brain/TransitionPlanner.h"
+#include "aidj/control/DeckController.h"
+
+#include <array>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace aidj::control
+{
+
+enum class DjMode { autopilot, copilot };
+
+struct AutoDjStatus
+{
+    enum class Phase
+    {
+        idle,              // no session
+        starting,          // loading the opening track
+        playing,           // current track playing, next not yet ready
+        awaitingApproval,  // co-pilot: next track suggested, waiting for the user
+        armed,             // next track loaded and the transition handed to the engine
+        mixing,            // transition in progress
+        finishing,         // session time is up: last track playing out
+        stopped,           // stopped by the user / emergency stop
+        error
+    };
+
+    Phase phase = Phase::idle;
+    DjMode mode = DjMode::autopilot;
+    std::string message;               // last notable event, plain English
+    std::string request;               // parsed request summary
+    double sessionSeconds = 0.0;       // time since the session started
+    double sessionTargetSeconds = 0.0;
+    int currentDeck = -1;
+    std::int64_t currentId = 0;
+    std::string currentTitle;
+    std::int64_t nextId = 0;
+    std::string nextTitle;
+    std::string nextReason;            // why the AI picked it
+    double nextScore = 0.0;
+    std::vector<brain::Choice> alternatives;   // other candidates (co-pilot / swap)
+    std::string transitionSummary;     // e.g. "16-bar bass-swap blend at 5:12"
+    std::vector<std::string> transitionReasons;
+    double secondsUntilTransition = -1.0;   // < 0 = not planned
+    int tracksPlayed = 0;
+    int transitionsDone = 0;
+    std::int64_t sessionId = 0;
+};
+
+[[nodiscard]] const char* toString (AutoDjStatus::Phase phase) noexcept;
+
+class AutoDj
+{
+public:
+    AutoDj (audio::AudioEngine& engine, data::LibraryDatabase& db, TrackLoadService& loader,
+            std::array<DeckController*, 2> decks);
+    ~AutoDj();
+
+    /** Starts a session. Returns an error text (empty = started). */
+    std::string start (const brain::SessionRequest& request, DjMode mode = DjMode::autopilot, std::uint64_t seed = 0);
+    /** Ends the session; the current track keeps playing unless `stopMusic`. */
+    void stop (bool stopMusic = false);
+    /** Cancels any transition and fades the master out within a second (spec: emergency stop). */
+    void emergencyStop();
+
+    /** Pick a different next track (the AI's choice is rejected and remembered as feedback). */
+    void skipNext();
+    /** Mix into the next track at the next bar. */
+    void mixNow();
+    /** Keep the current track longer: postpone the transition by 32 bars where possible. */
+    void extend();
+    /** Co-pilot: accept the suggestion (0) or choose one of the alternatives by track id. */
+    void approveNext (std::int64_t trackId = 0);
+    /** Re-reads the library (after a scan / analysis); cheap to call. */
+    void refreshLibrary();
+
+    /** Advances the state machine. Call from the message thread every ~50 ms. */
+    void tick();
+
+    [[nodiscard]] const AutoDjStatus& status() const noexcept { return state; }
+    [[nodiscard]] bool active() const noexcept;
+
+    /** Decode synchronously (tools / tests). The app uses background decoding. */
+    void setSynchronousLoading (bool on) noexcept { synchronous = on; }
+
+    std::function<void()> onChange;    // status changed (message thread)
+
+private:
+    struct Planned;
+    [[nodiscard]] const brain::Candidate* candidate (std::int64_t id) const;
+    [[nodiscard]] double sessionSeconds() const;
+    void chooseNext();
+    void loadNext();
+    void armTransition (bool mixNowRequested, double notBefore = -1.0);
+    void cancelTransition (const char* status);
+    void finishTransition();
+    void startOnDeck (int deck, bool immediate);
+    void resetDeckMixer (int deck);
+    void loadOnto (int deck, std::int64_t id, std::function<void (const std::string&)> done);
+    void setMessage (std::string text);
+    void changed();
+
+    audio::AudioEngine& engine;
+    data::LibraryDatabase& db;
+    TrackLoadService& loader;
+    std::array<DeckController*, 2> decks;
+
+    AutoDjStatus state;
+    std::optional<brain::TrackSelector> selector;
+    brain::SessionRequest request;
+    std::vector<brain::Candidate> library;
+    std::vector<std::int64_t> played, rejected;
+    std::vector<std::string> recentArtists;
+    std::optional<brain::Choice> next;
+    bool nextLoaded = false, nextLoading = false, approved = false;
+    std::unique_ptr<Planned> plan;
+    std::uint64_t startFrame = 0;
+    double sampleRate = 0.0;
+    std::uint64_t nextScriptId = 1000;
+    std::int64_t currentSessionTrack = 0;
+    int loadFailures = 0;
+    bool synchronous = false;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+};
+
+} // namespace aidj::control

@@ -285,3 +285,58 @@ TEST_CASE ("Watch folders and settings", "[data][library]")
     REQUIRE (db.setting ("missing", "fallback") == "fallback");
     REQUIRE (normaliseForMatching ("Daft  Punk feat. X") == "daft punk");
 }
+
+TEST_CASE ("Sessions, transitions and feedback are recorded and can be deleted", "[data][history]")
+{
+    LibraryDatabase db (":memory:");
+    const auto a = db.upsertTrack (makeTrack ("/m/a.mp3", "Alpha", "One"));
+    const auto b = db.upsertTrack (makeTrack ("/m/b.mp3", "Beta", "Two"));
+
+    const auto session = db.startSession ("autopilot", "1 hour deep house");
+    const auto st1 = db.addSessionTrack (session, a, "ai");
+    const auto st2 = db.addSessionTrack (session, b, "user");
+    db.endSessionTrack (st1, false);
+    db.endSessionTrack (st2, true);
+    db.addSessionOverride (session);
+
+    TransitionRecord t;
+    t.sessionId = session;
+    t.outgoingTrackId = a;
+    t.incomingTrackId = b;
+    t.exitSeconds = 200.0;
+    t.durationSeconds = 30.0;
+    t.technique = "bass-swap blend";
+    t.score = 82.0;
+    t.explanation = "keys match";
+    const auto tid = db.addTransition (t);
+    db.setTransitionStatus (tid, "done");
+    db.rateTransition (tid, 5);   // clamped to +1
+    db.addFeedback ("skip", "track", b);
+
+    const auto sessions = db.sessions();
+    REQUIRE (sessions.size() == 1);
+    CHECK (sessions[0].mode == "autopilot");
+    CHECK (sessions[0].trackCount == 2);
+    CHECK (sessions[0].userOverrides == 1);
+    db.endSession (session);
+    CHECK_FALSE (db.sessions()[0].endedAt.empty());
+
+    const auto tracks = db.sessionTracks (session);
+    REQUIRE (tracks.size() == 2);
+    CHECK (tracks[0].position == 1);
+    CHECK (tracks[0].title == "Alpha");
+    CHECK (tracks[1].skipped);
+    CHECK (tracks[1].chosenBy == "user");
+
+    const auto ts = db.transitions (session);
+    REQUIRE (ts.size() == 1);
+    CHECK (ts[0].status == "done");
+    CHECK (ts[0].technique == "bass-swap blend");
+    REQUIRE (ts[0].rating);
+    CHECK (*ts[0].rating == 1);
+    CHECK (db.feedback().size() == 1);
+
+    db.deleteHistoryAndFeedback();
+    CHECK (db.sessions().empty());
+    CHECK (db.feedback().empty());
+}

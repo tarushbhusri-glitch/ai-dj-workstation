@@ -25,6 +25,13 @@ target_link_libraries(aidj_analysis_tests PRIVATE aidj::analysis Catch2::Catch2W
 aidj_set_warnings(aidj_analysis_tests)
 catch_discover_tests(aidj_analysis_tests TEST_PREFIX "analysis: ")
 
+# --- Brain tests: AI DJ decisions -----------------------------------------------
+add_executable(aidj_brain_tests
+    brain/BrainTests.cpp)
+target_link_libraries(aidj_brain_tests PRIVATE aidj::brain Catch2::Catch2WithMain)
+aidj_set_warnings(aidj_brain_tests)
+catch_discover_tests(aidj_brain_tests TEST_PREFIX "brain: ")
+
 # --- Audio tests: engine, decoding, devices -------------------------------------
 add_executable(aidj_audio_tests
     audio/TestSignals.cpp
@@ -64,4 +71,9 @@ if(TARGET aidj_analyze)
     add_test(NAME "e2e: analyze reports too-short audio as a failure"
              COMMAND aidj_analyze "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sine_440hz_1s.mp3")
     set_tests_properties("e2e: analyze reports too-short audio as a failure" PROPERTIES WILL_FAIL TRUE)
+endif()
+
+if(TARGET aidj_automix)
+    add_test(NAME "e2e: automix plays a beat-matched demo session"
+             COMMAND aidj_automix --demo 3 --short --minutes 6 --out "${CMAKE_CURRENT_BINARY_DIR}/automix_demo.wav")
 endif()

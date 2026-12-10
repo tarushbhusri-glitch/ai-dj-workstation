@@ -1,0 +1,315 @@
+// Tests for the AI DJ decision layer: session requests, compatibility, track selection and
+// transition plans. Tracks are built from hand-written analyses so the expectations are exact.
+
+#include "aidj/brain/SessionRequest.h"
+#include "aidj/brain/TrackSelector.h"
+#include "aidj/brain/TransitionPlanner.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+
+using namespace aidj;
+using namespace aidj::brain;
+using Catch::Approx;
+
+namespace
+{
+core::MusicalKey key (int pitchClass, bool minor)
+{
+    core::MusicalKey k;
+    k.tonic = pitchClass;
+    k.minor = minor;
+    return k;
+}
+
+/** A DJ-friendly track: 16-bar intro, 32-bar drop, 16 breakdown, 32 drop, 16-bar outro. */
+Candidate makeTrack (std::int64_t id, double bpm, std::optional<core::MusicalKey> k, double energy,
+                     std::string genre = "house", std::string artist = {}, double vocals = 0.0)
+{
+    auto a = std::make_shared<core::TrackAnalysis>();
+    a->status = core::AnalysisStatus::done;
+    a->bpm = bpm;
+    a->bpmConfidence = 0.9;
+    a->tempoStability = 0.95;
+    a->key = k;
+    a->keyConfidence = k ? 0.6 : 0.0;
+    a->energy = energy;
+    a->vocalRatio = vocals;
+    const auto bar = 4 * 60.0 / bpm;
+    const int bars[] = { 16, 32, 16, 32, 16 };
+    const core::SectionLabel labels[] = { core::SectionLabel::intro, core::SectionLabel::drop, core::SectionLabel::breakdown,
+                                          core::SectionLabel::drop, core::SectionLabel::outro };
+    double t = 0.0;
+    for (int i = 0; i < 5; ++i)
+    {
+        core::Section s;
+        s.start = t;
+        s.end = t + bars[i] * bar;
+        s.label = labels[i];
+        s.bars = bars[i];
+        s.confidence = 0.8;
+        a->sections.push_back (s);
+        t = s.end;
+    }
+    const auto length = t;
+    a->beats = core::makeBeatGrid (bpm, 0.0, length);
+    for (std::size_t i = 0; i < a->beats.size(); i += 4)
+        a->downbeats.push_back (a->beats[i]);
+    a->energyCurve.assign (static_cast<std::size_t> (length), static_cast<float> (energy));
+    core::MixPoint in;
+    in.time = 0.0;
+    in.kind = core::MixPointKind::entry;
+    in.section = core::SectionLabel::intro;
+    in.score = 0.9;
+    in.reason = "Start of the intro";
+    core::MixPoint out;
+    out.time = a->sections.back().start;
+    out.kind = core::MixPointKind::exit;
+    out.section = core::SectionLabel::outro;
+    out.score = 0.9;
+    out.reason = "Start of the outro: begin the next track here";
+    a->mixPoints = { in, out };
+
+    Candidate c;
+    c.id = id;
+    c.title = "Track " + std::to_string (id);
+    c.artist = artist.empty() ? "Artist " + std::to_string (id) : artist;
+    c.genre = std::move (genre);
+    c.durationSeconds = length;
+    c.analysis = a;
+    return c;
+}
+} // namespace
+
+TEST_CASE ("session requests are parsed from plain English", "[brain]")
+{
+    auto r = parseSessionRequest ("90 minutes of deep house around 122 bpm, start chill and build up, no vocals");
+    CHECK (r.durationMinutes == Approx (90.0));
+    REQUIRE (r.genres.size() == 1);
+    CHECK (r.genres[0] == "deep house");
+    REQUIRE (r.bpmMin);
+    REQUIRE (r.bpmMax);
+    CHECK (*r.bpmMin == Approx (119.0));
+    CHECK (*r.bpmMax == Approx (125.0));
+    CHECK (r.arc == EnergyArc::buildUp);
+    CHECK (r.vocals == VocalPreference::none);
+    CHECK (r.targetEnergy (0.0) < r.targetEnergy (1.0));
+    CHECK (r.describe().find ("deep house") != std::string::npos);
+
+    auto p = parseSessionRequest ("2 hour peak time techno set 128-132 bpm, quick mixes");
+    CHECK (p.durationMinutes == Approx (120.0));
+    CHECK (p.genres == std::vector<std::string> { "techno" });
+    CHECK (*p.bpmMin == Approx (128.0));
+    CHECK (*p.bpmMax == Approx (132.0));
+    CHECK (p.arc == EnergyArc::peakTime);
+    CHECK_FALSE (p.longBlends);
+
+    auto q = parseSessionRequest ("1h 30m of drum and bass and dubstep, wind down at the end");
+    CHECK (q.durationMinutes == Approx (90.0));
+    CHECK (q.genres.size() == 2);
+    CHECK (q.arc == EnergyArc::windDown);
+    CHECK (q.targetEnergy (0.0) > q.targetEnergy (1.0));
+
+    auto empty = parseSessionRequest ("");
+    CHECK (empty.durationMinutes == Approx (60.0));
+    CHECK (empty.genres.empty());
+    CHECK (empty.arc == EnergyArc::journey);
+    CHECK (empty.targetEnergy (0.7) > empty.targetEnergy (0.0));
+    CHECK (empty.targetEnergy (0.7) > empty.targetEnergy (1.0));
+}
+
+TEST_CASE ("compatibility prefers matching tempo, key and energy", "[brain]")
+{
+    const auto a = makeTrack (1, 124.0, key (9, true), 0.6);          // 8A
+    const auto good = makeTrack (2, 125.0, key (0, false), 0.62);     // 8B relative major
+    const auto clash = makeTrack (3, 125.0, key (3, true), 0.62);     // 2A, far away
+    const auto fast = makeTrack (4, 174.0, key (9, true), 0.62);      // dnb
+    const auto halfTime = makeTrack (5, 63.0, key (9, true), 0.6);    // ~126 at double time
+
+    const auto cg = scoreCompatibility (a, good);
+    const auto cc = scoreCompatibility (a, clash);
+    const auto cf = scoreCompatibility (a, fast);
+    CHECK (cg.beatmatchable);
+    CHECK (cg.score > cc.score);
+    CHECK (cg.harmonic > cc.harmonic);
+    CHECK_FALSE (cf.beatmatchable);
+    CHECK (cf.score < cg.score);
+    CHECK (cg.tempoRatio == Approx (124.0 / 125.0));
+    CHECK (scoreCompatibility (a, halfTime).beatmatchable);
+    CHECK (matchingTempoRatio (124.0, 62.0) == Approx (1.0));
+    CHECK_FALSE (cg.reasons.empty());
+    CHECK (cg.summary().find ("/100") != std::string::npos);
+
+    // The tempo the outgoing deck is actually playing at counts.
+    CompatibilityOptions o;
+    o.fromPlaybackRatio = 125.0 / 124.0;
+    CHECK (scoreCompatibility (a, good, o).tempoRatio == Approx (1.0));
+
+    CHECK (genreSimilarity ("Deep House", "deep house") == Approx (1.0));
+    CHECK (genreSimilarity ("tech house", "house") > genreSimilarity ("house", "drum and bass"));
+}
+
+TEST_CASE ("track selector follows the request and never repeats", "[brain]")
+{
+    std::vector<Candidate> lib {
+        makeTrack (1, 122.0, key (9, true), 0.4, "deep house"),
+        makeTrack (2, 123.0, key (4, true), 0.45, "deep house"),
+        makeTrack (3, 122.0, key (0, false), 0.7, "deep house"),
+        makeTrack (4, 174.0, key (2, true), 0.8, "drum and bass"),
+        makeTrack (5, 121.0, key (7, false), 0.5, "deep house", {}, 0.8),   // vocal
+        makeTrack (6, 140.0, key (9, true), 0.9, "techno"),
+    };
+    lib.push_back (makeTrack (7, 122.0, key (9, true), 0.5, "deep house"));
+    lib.back().analysis = nullptr;   // not analysed: never chosen
+
+    TrackSelector sel (parseSessionRequest ("1 hour deep house 120-124 bpm, start chill and build, no vocals"), 42);
+    SelectionContext ctx;
+    auto opening = sel.rank (lib, ctx);
+    REQUIRE_FALSE (opening.empty());
+    for (const auto& ch : opening)
+    {
+        CHECK (ch.trackId != 4);   // wrong genre / tempo
+        CHECK (ch.trackId != 5);   // vocals
+        CHECK (ch.trackId != 6);
+        CHECK (ch.trackId != 7);   // not analysed
+        CHECK_FALSE (ch.relaxed);
+    }
+    CHECK ((opening[0].trackId == 1 || opening[0].trackId == 2));   // low energy opener
+
+    ctx.current = &lib[0];
+    ctx.played = { 1 };
+    ctx.sessionProgress = 0.8;
+    auto next = sel.rank (lib, ctx);
+    REQUIRE_FALSE (next.empty());
+    CHECK (next[0].trackId == 3);   // late in a build-up: the high-energy compatible track
+    CHECK_FALSE (next[0].explanation().empty());
+    for (const auto& ch : next)
+        CHECK (ch.trackId != 1);
+
+    // Same seed, same answer; artists are not repeated back to back.
+    CHECK (sel.rank (lib, ctx)[0].trackId == next[0].trackId);
+    lib[2].artist = "Same Artist";
+    ctx.recentArtists = { "Same Artist" };
+    for (const auto& ch : sel.rank (lib, ctx))
+        CHECK (ch.trackId != 3);
+
+    // When nothing fits strictly, the selector relaxes instead of stopping the music.
+    ctx.played = { 1, 2, 3, 5 };
+    auto relaxed = sel.rank (lib, ctx);
+    REQUIRE_FALSE (relaxed.empty());
+    CHECK (relaxed[0].relaxed);
+}
+
+TEST_CASE ("transition planner builds a valid beat-matched bass swap at the outro", "[brain]")
+{
+    const auto a = makeTrack (1, 124.0, key (9, true), 0.6);
+    const auto b = makeTrack (2, 126.0, key (0, false), 0.65);
+    TransitionRequest req;
+    req.from = &a;
+    req.to = &b;
+    req.fromDeck = 0;
+    req.toDeck = 1;
+    req.fromPosition = 30.0;
+    const auto plan = planTransition (req);
+    REQUIRE (plan.ok());
+    CHECK (plan.technique == TransitionTechnique::bassSwapBlend);
+    CHECK (plan.beatmatched);
+    const auto outroStart = a.analysis->sections.back().start;
+    CHECK (plan.startPos == Approx (outroStart));
+    CHECK (plan.bars == 16);
+    CHECK (plan.endPos == Approx (outroStart + 16 * 4 * 60.0 / 124.0).margin (0.06));
+    CHECK (plan.endPos <= a.durationSeconds);
+    CHECK (plan.entryPos == Approx (0.0));
+    CHECK (plan.incomingRatio == Approx (124.0 / 126.0));
+    CHECK (plan.incomingKeyLock);
+    CHECK (plan.glidesBack);
+    CHECK (core::validateScript (plan.script, {}).empty());
+    CHECK (plan.secondsUntilStart (30.0, 1.0) == Approx (outroStart - 30.0));
+
+    // The incoming deck starts at the start position and the outgoing one stops at the end.
+    bool plays = false, pauses = false;
+    for (const auto& c : plan.script.commands)
+    {
+        CHECK (c.anchorDeck == 0);   // every command waits for the outgoing track's position
+        if (c.command.type == core::CommandType::play && c.command.deck == 1)
+            plays = c.anchorPos == Approx (plan.startPos);
+        if (c.command.type == core::CommandType::pause && c.command.deck == 0)
+            pauses = c.anchorPos == Approx (plan.endPos);
+    }
+    CHECK (plays);
+    CHECK (pauses);
+    // Every ramp lies inside the transition window.
+    for (const auto& r : plan.script.ramps)
+    {
+        if (r.anchorDeck == 1)
+        {
+            // The tempo glide back to the incoming track's own tempo runs after the mix.
+            CHECK (r.target == core::RampTarget::tempo);
+            CHECK (r.from == Approx (124.0 / 126.0));
+            CHECK (r.to == Approx (1.0));
+            continue;
+        }
+        CHECK (r.startPos >= plan.startPos - 1.0e-9);
+        CHECK (r.endPos <= plan.endPos + 1.0e-9);
+    }
+    // Setup syncs the incoming deck to the outgoing one and kills its bass.
+    CHECK (std::any_of (plan.setup.begin(), plan.setup.end(), [] (const core::EngineCommand& c) {
+        return c.type == core::CommandType::syncTo && c.deck == 1 && c.value == 0.0;
+    }));
+    CHECK (std::any_of (plan.setup.begin(), plan.setup.end(), [] (const core::EngineCommand& c) {
+        return c.type == core::CommandType::setEqBand && c.deck == 1 && c.value2 == 0.0 && c.value == 0.0;
+    }));
+    CHECK (plan.summary.find ("16-bar") != std::string::npos);
+}
+
+TEST_CASE ("transition planner adapts to clashes, tempo gaps and little time", "[brain]")
+{
+    const auto a = makeTrack (1, 124.0, key (9, true), 0.6);
+    const auto clash = makeTrack (2, 124.0, key (3, true), 0.6);
+    const auto dnb = makeTrack (3, 174.0, key (9, true), 0.8, "drum and bass");
+
+    TransitionRequest req;
+    req.from = &a;
+    req.fromPosition = 10.0;
+    req.to = &clash;
+    auto p1 = planTransition (req);
+    REQUIRE (p1.ok());
+    CHECK (p1.technique == TransitionTechnique::filterFade);
+    CHECK (p1.bars == 8);
+
+    req.to = &dnb;
+    auto p2 = planTransition (req);
+    REQUIRE (p2.ok());
+    CHECK (p2.technique == TransitionTechnique::echoOut);
+    CHECK_FALSE (p2.beatmatched);
+    CHECK (p2.incomingRatio == Approx (1.0));
+
+    // Mix now: next bar after the lead time, not the outro.
+    req.to = &clash;
+    req.mixNow = true;
+    req.force = TransitionTechnique::bassSwapBlend;
+    auto p3 = planTransition (req);
+    REQUIRE (p3.ok());
+    CHECK (p3.startPos < 20.0);
+    CHECK (p3.startPos >= 14.0);
+    const auto bar = 4 * 60.0 / 124.0;
+    CHECK (std::fmod (p3.startPos, bar) == Approx (0.0).margin (1.0e-6));
+
+    // Almost at the end of the track: a quick cut that never runs past the end.
+    req.mixNow = false;
+    req.force.reset();
+    req.fromPosition = a.durationSeconds - 3.0;
+    auto p4 = planTransition (req);
+    REQUIRE (p4.ok());
+    CHECK (p4.technique == TransitionTechnique::quickCut);
+    CHECK (p4.endPos <= a.durationSeconds);
+
+    // Unanalysed tracks are refused rather than guessed.
+    Candidate unknown;
+    req.to = &unknown;
+    CHECK_FALSE (planTransition (req).ok());
+}

@@ -1,0 +1,705 @@
+#include "aidj/control/AutoDj.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <sstream>
+
+namespace aidj::control
+{
+
+using core::CommandType;
+using Phase = AutoDjStatus::Phase;
+
+const char* toString (Phase phase) noexcept
+{
+    switch (phase)
+    {
+        case Phase::idle: return "idle";
+        case Phase::starting: return "starting";
+        case Phase::playing: return "playing";
+        case Phase::awaitingApproval: return "waiting for your approval";
+        case Phase::armed: return "transition planned";
+        case Phase::mixing: return "mixing";
+        case Phase::finishing: return "finishing";
+        case Phase::stopped: return "stopped";
+        case Phase::error: return "error";
+    }
+    return "idle";
+}
+
+struct AutoDj::Planned
+{
+    brain::TransitionPlan plan;
+    std::uint64_t scriptId = 0;
+    std::int64_t transitionId = 0;
+    int fromDeck = 0, toDeck = 1;
+    bool started = false;
+};
+
+namespace
+{
+std::string chosenTitle (const data::TrackRecord& r)
+{
+    return r.artist.empty() ? r.displayTitle() : r.artist + " - " + r.displayTitle();
+}
+
+double steadySeconds()
+{
+    using namespace std::chrono;
+    return duration<double> (steady_clock::now().time_since_epoch()).count();
+}
+} // namespace
+
+AutoDj::AutoDj (audio::AudioEngine& e, data::LibraryDatabase& d, TrackLoadService& l, std::array<DeckController*, 2> dk)
+    : engine (e), db (d), loader (l), decks (dk)
+{
+}
+
+AutoDj::~AutoDj() = default;
+
+bool AutoDj::active() const noexcept
+{
+    return state.phase != Phase::idle && state.phase != Phase::stopped && state.phase != Phase::error;
+}
+
+void AutoDj::refreshLibrary()
+{
+    library.clear();
+    for (const auto& r : db.tracks())
+    {
+        if (r.status != data::TrackStatus::ok || r.analysisStatus != core::AnalysisStatus::done)
+            continue;
+        auto a = db.analysis (r.id);
+        if (! a)
+            continue;
+        brain::Candidate c;
+        c.id = r.id;
+        c.title = r.displayTitle();
+        c.artist = r.artist;
+        c.genre = r.effectiveGenre();
+        c.mood = r.mood;
+        c.durationSeconds = r.durationSeconds;
+        c.rating = r.rating;
+        c.playCount = r.playCount;
+        c.analysis = std::make_shared<const core::TrackAnalysis> (std::move (*a));
+        library.push_back (std::move (c));
+    }
+}
+
+const brain::Candidate* AutoDj::candidate (std::int64_t id) const
+{
+    for (const auto& c : library)
+        if (c.id == id)
+            return &c;
+    return nullptr;
+}
+
+double AutoDj::sessionSeconds() const
+{
+    if (sampleRate > 0.0)
+    {
+        const auto m = engine.masterSnapshot();
+        return static_cast<double> (m.framesRendered - startFrame) / sampleRate;
+    }
+    return steadySeconds() - static_cast<double> (startFrame) / 1000.0;
+}
+
+void AutoDj::setMessage (std::string text)
+{
+    state.message = std::move (text);
+}
+
+void AutoDj::changed()
+{
+    if (onChange)
+        onChange();
+}
+
+std::string AutoDj::start (const brain::SessionRequest& req, DjMode mode, std::uint64_t seed)
+{
+    if (active())
+        stop (false);
+    refreshLibrary();
+    if (library.empty())
+        return "No analysed tracks yet. Add music to the library and wait for the analysis to finish.";
+
+    request = req;
+    if (seed == 0)
+        seed = static_cast<std::uint64_t> (std::chrono::system_clock::now().time_since_epoch().count());
+    selector.emplace (request, seed);
+    played.clear();
+    rejected.clear();
+    recentArtists.clear();
+    next.reset();
+    plan.reset();
+    nextLoaded = nextLoading = approved = false;
+    loadFailures = 0;
+    state = {};
+    state.mode = mode;
+    state.request = request.describe();
+    state.sessionTargetSeconds = request.durationMinutes * 60.0;
+
+    const auto m = engine.masterSnapshot();
+    sampleRate = m.sampleRate;
+    startFrame = sampleRate > 0.0 ? m.framesRendered : static_cast<std::uint64_t> (steadySeconds() * 1000.0);
+    engine.post ({ CommandType::emergencyFade, 0, -1.0, 0.0 });   // undo an earlier emergency stop
+
+    state.sessionId = db.startSession (mode == DjMode::autopilot ? "autopilot" : "copilot",
+                                       request.originalText + "\n" + state.request);
+
+    // Take over a deck that is already playing (hand-off from manual mixing).
+    for (int d = 0; d < 2; ++d)
+    {
+        const auto snap = engine.snapshot (d);
+        if (snap.playing && decks[static_cast<std::size_t> (d)]->trackId() != 0)
+        {
+            const auto id = decks[static_cast<std::size_t> (d)]->trackId();
+            state.currentDeck = d;
+            state.currentId = id;
+            if (const auto r = db.track (id))
+                state.currentTitle = chosenTitle (*r);
+            played.push_back (id);
+            if (const auto* c = candidate (id))
+                recentArtists.push_back (c->artist);
+            currentSessionTrack = db.addSessionTrack (state.sessionId, id, "user");
+            state.tracksPlayed = 1;
+            state.phase = Phase::playing;
+            setMessage ("Taking over from the track that is playing");
+            chooseNext();
+            changed();
+            return {};
+        }
+    }
+
+    // Choose and start the opening track.
+    brain::SelectionContext ctx;
+    auto choices = selector->rank (library, ctx, 6);
+    if (choices.empty())
+        return "None of the analysed tracks can be played (too short or missing a beat grid).";
+    const auto opener = choices.front();
+    state.phase = Phase::starting;
+    state.currentDeck = 0;
+    setMessage ("Opening with the track that best fits the start of the set");
+    const auto openerId = opener.trackId;
+    loadOnto (0, openerId, [this, openerId, reason = opener.explanation(), alive = std::weak_ptr<bool> (alive)] (const std::string& error) {
+        if (alive.expired() || state.phase != Phase::starting)
+            return;
+        if (! error.empty())
+        {
+            state.phase = Phase::error;
+            setMessage ("Could not load the opening track: " + error);
+            changed();
+            return;
+        }
+        state.currentId = openerId;
+        if (const auto r = db.track (openerId))
+            state.currentTitle = chosenTitle (*r);
+        played.push_back (openerId);
+        if (const auto* c = candidate (openerId))
+            recentArtists.push_back (c->artist);
+        startOnDeck (0, true);
+        db.markPlayed (openerId);
+        currentSessionTrack = db.addSessionTrack (state.sessionId, openerId, "ai");
+        state.tracksPlayed = 1;
+        state.phase = Phase::playing;
+        setMessage ("Opening track: " + reason);
+        chooseNext();
+        changed();
+    });
+    changed();
+    return {};
+}
+
+void AutoDj::loadOnto (int deck, std::int64_t id, std::function<void (const std::string&)> done)
+{
+    auto& dc = *decks[static_cast<std::size_t> (deck)];
+    if (synchronous)
+    {
+        const auto rec = db.track (id);
+        if (! rec)
+        {
+            done ("track not found");
+            return;
+        }
+        const auto r = loader.decodeNow (juce::File (juce::String (rec->filePath)));
+        if (! r.ok())
+        {
+            done (r.error.toStdString());
+            return;
+        }
+        const auto e = dc.loadDecoded (id, r.track);
+        done (e.toStdString());
+        return;
+    }
+    dc.loadTrack (id, [done] (const juce::String& e) { done (e.toStdString()); });
+}
+
+void AutoDj::resetDeckMixer (int deck)
+{
+    for (const auto& c : std::vector<core::EngineCommand> {
+             { CommandType::setVolume, deck, 1.0, 0.0 },
+             { CommandType::setEqBand, deck, 1.0, 0.0 },
+             { CommandType::setEqBand, deck, 1.0, 1.0 },
+             { CommandType::setEqBand, deck, 1.0, 2.0 },
+             { CommandType::setFilter, deck, 0.0, 0.0 },
+             { CommandType::setFxType, deck, 0.0, 0.0 },
+             { CommandType::setFxAmount, deck, 0.0, 0.0 },
+             { CommandType::setCrossfaderAssign, deck, 2.0, 0.0 } })
+        (void) engine.post (c);
+}
+
+void AutoDj::startOnDeck (int deck, bool immediate)
+{
+    resetDeckMixer (deck);
+    auto& dc = *decks[static_cast<std::size_t> (deck)];
+    dc.syncOff();
+    if (immediate)
+    {
+        // Start from the first downbeat so the set begins on the beat.
+        if (const auto a = dc.analysis(); a != nullptr && ! a->downbeats.empty())
+            dc.seek (a->downbeats.front());
+    }
+    dc.play();
+}
+
+void AutoDj::chooseNext()
+{
+    if (! selector || state.currentDeck < 0)
+        return;
+    const auto cur = engine.snapshot (state.currentDeck);
+    const auto ratio = cur.tempoRatio > 0.0 ? cur.tempoRatio : 1.0;
+    const auto remaining = cur.lengthSeconds > 0.0 ? (cur.lengthSeconds - cur.positionSeconds) / ratio : 0.0;
+    state.sessionSeconds = sessionSeconds();
+    if (state.sessionSeconds + remaining >= state.sessionTargetSeconds)
+    {
+        state.phase = Phase::finishing;
+        state.nextId = 0;
+        state.nextTitle.clear();
+        setMessage ("Session time is up: this is the last track");
+        return;
+    }
+
+    brain::SelectionContext ctx;
+    ctx.current = candidate (state.currentId);
+    ctx.currentPlaybackRatio = ratio;
+    ctx.sessionProgress = std::clamp ((state.sessionSeconds + remaining) / std::max (1.0, state.sessionTargetSeconds), 0.0, 1.0);
+    ctx.played = played;
+    ctx.recentArtists = recentArtists;
+    ctx.skipped = rejected;
+    if (ctx.current == nullptr)
+    {
+        // The playing track is not analysed (manual hand-off): pick as if opening.
+        ctx.sessionProgress = std::clamp (state.sessionSeconds / std::max (1.0, state.sessionTargetSeconds), 0.0, 1.0);
+    }
+    auto choices = selector->rank (library, ctx, 6);
+    if (choices.empty())
+    {
+        state.phase = Phase::finishing;
+        setMessage ("No more playable tracks: the current track will play out");
+        return;
+    }
+    next = choices.front();
+    state.alternatives.assign (choices.begin() + 1, choices.end());
+    state.nextId = next->trackId;
+    state.nextScore = next->score;
+    state.nextReason = next->explanation();
+    state.nextTitle.clear();
+    if (const auto r = db.track (next->trackId))
+        state.nextTitle = chosenTitle (*r);
+    nextLoaded = false;
+    approved = state.mode == DjMode::autopilot;
+    state.phase = approved ? Phase::playing : Phase::awaitingApproval;
+    state.transitionSummary.clear();
+    state.transitionReasons.clear();
+    state.secondsUntilTransition = -1.0;
+    loadNext();
+}
+
+void AutoDj::loadNext()
+{
+    if (! next || state.currentDeck < 0)
+        return;
+    const int other = 1 - state.currentDeck;
+    if (engine.snapshot (other).playing)
+        return;   // still finishing the previous mix; tick() retries
+    nextLoading = true;
+    const auto id = next->trackId;
+    loadOnto (other, id, [this, id, alive = std::weak_ptr<bool> (alive)] (const std::string& error) {
+        if (alive.expired() || ! next || next->trackId != id || ! active())
+            return;
+        nextLoading = false;
+        if (! error.empty())
+        {
+            rejected.push_back (id);
+            if (++loadFailures > 5)
+            {
+                setMessage ("Several tracks failed to load: the current track will play out");
+                state.phase = Phase::finishing;
+                changed();
+                return;
+            }
+            setMessage ("Skipped a track that could not be loaded (" + error + ")");
+            chooseNext();
+            changed();
+            return;
+        }
+        nextLoaded = true;
+        if (approved)
+            armTransition (false);
+        changed();
+    });
+}
+
+void AutoDj::armTransition (bool mixNowRequested, double notBefore)
+{
+    if (! next || ! nextLoaded || state.currentDeck < 0)
+        return;
+    if (const auto m = engine.masterSnapshot(); m.activeScriptId != 0 && ! m.scriptFinished)
+        return;   // the previous script (tempo glide) is still running; tick() arms once it ends
+    const int from = state.currentDeck, to = 1 - from;
+    const auto& fromDeck = *decks[static_cast<std::size_t> (from)];
+    const auto& toDeck = *decks[static_cast<std::size_t> (to)];
+    const auto snap = engine.snapshot (from);
+
+    // Use the decks' own analyses: they include the user's grid corrections.
+    brain::Candidate fromC, toC;
+    if (const auto* c = candidate (state.currentId))
+        fromC = *c;
+    if (const auto* c = candidate (next->trackId))
+        toC = *c;
+    fromC.id = state.currentId;
+    toC.id = next->trackId;
+    if (fromDeck.analysis() != nullptr)
+        fromC.analysis = fromDeck.analysis();
+    if (toDeck.analysis() != nullptr)
+        toC.analysis = toDeck.analysis();
+    fromC.durationSeconds = snap.lengthSeconds > 0.0 ? snap.lengthSeconds : fromC.durationSeconds;
+    toC.durationSeconds = engine.snapshot (to).lengthSeconds > 0.0 ? engine.snapshot (to).lengthSeconds : toC.durationSeconds;
+
+    brain::TransitionRequest req;
+    req.from = &fromC;
+    req.to = &toC;
+    req.fromDeck = from;
+    req.toDeck = to;
+    req.fromRatio = snap.tempoRatio > 0.0 ? snap.tempoRatio : 1.0;
+    req.fromPosition = std::max (snap.positionSeconds, notBefore);
+    req.longBlends = request.longBlends;
+    req.mixNow = mixNowRequested;
+    auto p = brain::planTransition (req, engine.limits());
+    if (! p.ok())
+    {
+        setMessage (p.error + ". The next track will start when this one ends.");
+        return;
+    }
+
+    for (const auto& c : p.setup)
+        (void) engine.post (c);
+    auto pl = std::make_unique<Planned>();
+    pl->scriptId = nextScriptId++;
+    p.script.id = pl->scriptId;
+    if (const auto e = engine.submitScript (p.script); ! e.empty())
+    {
+        setMessage ("The audio engine refused the transition (" + e + ")");
+        return;
+    }
+    pl->fromDeck = from;
+    pl->toDeck = to;
+
+    data::TransitionRecord rec;
+    rec.sessionId = state.sessionId;
+    rec.outgoingTrackId = state.currentId;
+    rec.incomingTrackId = next->trackId;
+    rec.exitSeconds = p.startPos;
+    rec.entrySeconds = p.entryPos;
+    rec.durationSeconds = (p.endPos - p.startPos) / req.fromRatio;
+    rec.technique = brain::toString (p.technique);
+    {
+        std::ostringstream t;
+        t << "incoming x" << p.incomingRatio << (p.incomingKeyLock ? ", key lock" : "") << (p.beatmatched ? ", synced" : "");
+        rec.tempoSettings = t.str();
+        std::ostringstream b;
+        const auto& c = next->compatibility;
+        b << "rhythm=" << c.rhythm << ";structure=" << c.structure << ";energy=" << c.energy << ";harmonic=" << c.harmonic
+          << ";vocal=" << c.vocal << ";genreMood=" << c.genreMood;
+        rec.scoreBreakdown = b.str();
+    }
+    rec.score = next->score;
+    rec.status = "planned";
+    rec.explanation = next->explanation();
+    pl->transitionId = db.addTransition (rec);
+
+    state.transitionSummary = p.summary;
+    state.transitionReasons = p.reasons;
+    state.secondsUntilTransition = p.secondsUntilStart (snap.positionSeconds, req.fromRatio);
+    pl->plan = std::move (p);
+    plan = std::move (pl);
+    state.phase = Phase::armed;
+}
+
+void AutoDj::cancelTransition (const char* status)
+{
+    if (! plan)
+        return;
+    engine.cancelScript();
+    if (! plan->started)
+    {
+        auto& toDeck = *decks[static_cast<std::size_t> (plan->toDeck)];
+        toDeck.syncOff();
+        resetDeckMixer (plan->toDeck);
+    }
+    db.setTransitionStatus (plan->transitionId, status);
+    plan.reset();
+    state.transitionSummary.clear();
+    state.secondsUntilTransition = -1.0;
+}
+
+void AutoDj::finishTransition()
+{
+    const int from = state.currentDeck, to = 1 - from;
+    if (engine.snapshot (from).playing)
+        decks[static_cast<std::size_t> (from)]->pause();
+    resetDeckMixer (from);
+    decks[static_cast<std::size_t> (to)]->syncOff();   // the old master stopped; keep the tempo, drop the lock
+    if (plan)
+        db.setTransitionStatus (plan->transitionId, "done");
+    plan.reset();
+
+    if (currentSessionTrack != 0)
+        db.endSessionTrack (currentSessionTrack, false);
+    const auto id = next ? next->trackId : decks[static_cast<std::size_t> (to)]->trackId();
+    currentSessionTrack = db.addSessionTrack (state.sessionId, id, "ai");
+    db.markPlayed (id);
+    played.push_back (id);
+    if (const auto* c = candidate (id))
+        recentArtists.push_back (c->artist);
+
+    state.currentDeck = to;
+    state.currentId = id;
+    state.currentTitle = state.nextTitle;
+    state.transitionsDone++;
+    state.tracksPlayed++;
+    next.reset();
+    nextLoaded = false;
+    state.nextId = 0;
+    state.nextTitle.clear();
+    state.transitionSummary.clear();
+    state.secondsUntilTransition = -1.0;
+    state.phase = Phase::playing;
+    setMessage ("Now playing: " + state.currentTitle);
+    chooseNext();
+}
+
+void AutoDj::tick()
+{
+    if (! active() || state.phase == Phase::starting)
+        return;
+    state.sessionSeconds = sessionSeconds();
+    const auto master = engine.masterSnapshot();
+    const int cur = state.currentDeck;
+    if (cur < 0)
+        return;
+    const auto curSnap = engine.snapshot (cur);
+    bool dirty = false;
+
+    if (plan)
+    {
+        const auto toSnap = engine.snapshot (plan->toDeck);
+        const auto ratio = curSnap.tempoRatio > 0.0 ? curSnap.tempoRatio : 1.0;
+        state.secondsUntilTransition = plan->plan.secondsUntilStart (curSnap.positionSeconds, ratio);
+        if (! plan->started && toSnap.playing)
+        {
+            plan->started = true;
+            state.phase = Phase::mixing;
+            setMessage ("Mixing: " + plan->plan.summary);
+            dirty = true;
+        }
+        const bool scriptDone = master.lastFinishedScriptId == plan->scriptId;
+        if ((plan->started && (scriptDone || ! curSnap.playing)) || (scriptDone && toSnap.playing))
+        {
+            finishTransition();
+            changed();
+            return;
+        }
+        if (! plan->started && ! curSnap.playing && curSnap.positionSeconds >= curSnap.lengthSeconds - 0.25)
+        {
+            // The outgoing track ended before the transition point (e.g. it was seeked forward): start now.
+            cancelTransition ("cancelled");
+            startOnDeck (1 - cur, false);
+            plan.reset();
+            finishTransition();
+            changed();
+            return;
+        }
+    }
+    else if (! curSnap.playing && curSnap.loaded && curSnap.positionSeconds >= curSnap.lengthSeconds - 0.25)
+    {
+        // Safety net: the track ended and no transition is armed.
+        if (next && nextLoaded)
+        {
+            startOnDeck (1 - cur, true);
+            setMessage ("The track ended before a mix was planned: started the next one straight away");
+            finishTransition();
+        }
+        else if (state.phase == Phase::finishing)
+        {
+            db.endSessionTrack (currentSessionTrack, false);
+            db.endSession (state.sessionId);
+            state.phase = Phase::idle;
+            setMessage ("Session complete: " + std::to_string (state.tracksPlayed) + " tracks, "
+                        + std::to_string (state.transitionsDone) + " transitions");
+        }
+        else if (! nextLoading)
+        {
+            chooseNext();
+        }
+        changed();
+        return;
+    }
+    else if (next && nextLoaded && approved && ! plan && state.phase != Phase::finishing)
+    {
+        armTransition (false);
+        dirty = true;
+    }
+    else if (next && ! nextLoaded && ! nextLoading)
+    {
+        loadNext();   // the other deck was still busy earlier
+    }
+
+    if (dirty)
+        changed();
+}
+
+void AutoDj::skipNext()
+{
+    if (! next || ! active())
+        return;
+    if (plan && plan->started)
+    {
+        setMessage ("The mix has already started");
+        changed();
+        return;
+    }
+    db.addFeedback ("reject_suggestion", "track", next->trackId);
+    db.addSessionOverride (state.sessionId);
+    rejected.push_back (next->trackId);
+    cancelTransition ("overridden");
+    next.reset();
+    setMessage ("Choosing a different next track");
+    chooseNext();
+    changed();
+}
+
+void AutoDj::approveNext (std::int64_t trackId)
+{
+    if (! active() || ! next)
+        return;
+    if (trackId != 0 && trackId != next->trackId)
+    {
+        const auto it = std::find_if (state.alternatives.begin(), state.alternatives.end(),
+                                      [trackId] (const brain::Choice& c) { return c.trackId == trackId; });
+        if (it == state.alternatives.end())
+            return;
+        cancelTransition ("overridden");
+        db.addSessionOverride (state.sessionId);
+        db.addFeedback ("choose_alternative", "track", trackId);
+        next = *it;
+        state.nextId = next->trackId;
+        state.nextScore = next->score;
+        state.nextReason = next->explanation();
+        if (const auto r = db.track (trackId))
+            state.nextTitle = chosenTitle (*r);
+        nextLoaded = false;
+        approved = true;
+        state.phase = Phase::playing;
+        loadNext();
+        changed();
+        return;
+    }
+    approved = true;
+    if (state.phase == Phase::awaitingApproval)
+        state.phase = Phase::playing;
+    if (nextLoaded && ! plan)
+        armTransition (false);
+    changed();
+}
+
+void AutoDj::mixNow()
+{
+    if (! active() || ! next)
+        return;
+    if (! nextLoaded)
+    {
+        setMessage ("The next track is still loading");
+        changed();
+        return;
+    }
+    if (plan && plan->started)
+        return;
+    approved = true;
+    cancelTransition ("overridden");
+    db.addSessionOverride (state.sessionId);
+    armTransition (true);
+    changed();
+}
+
+void AutoDj::extend()
+{
+    if (! active() || ! plan || plan->started)
+        return;
+    const auto snap = engine.snapshot (state.currentDeck);
+    const auto a = decks[static_cast<std::size_t> (state.currentDeck)]->analysis();
+    const auto bar = a != nullptr && a->bpm > 0.0 ? 4.0 * 60.0 / a->bpm : 2.0;
+    const auto notBefore = std::max (snap.positionSeconds, plan->plan.startPos) + 32.0 * bar - 4.0;
+    cancelTransition ("overridden");
+    db.addSessionOverride (state.sessionId);
+    armTransition (false, notBefore);
+    setMessage ("Playing this track for longer");
+    changed();
+}
+
+void AutoDj::stop (bool stopMusic)
+{
+    if (state.phase == Phase::idle)
+        return;
+    if (plan && ! plan->started)
+        cancelTransition ("cancelled");
+    if (stopMusic)
+        for (auto* d : decks)
+            d->pause();
+    if (currentSessionTrack != 0)
+        db.endSessionTrack (currentSessionTrack, false);
+    currentSessionTrack = 0;
+    db.endSession (state.sessionId);
+    next.reset();
+    plan.reset();
+    state.phase = Phase::stopped;
+    state.nextId = 0;
+    state.nextTitle.clear();
+    state.secondsUntilTransition = -1.0;
+    setMessage (stopMusic ? "Session stopped" : "Autopilot off: you are in control");
+    changed();
+}
+
+void AutoDj::emergencyStop()
+{
+    engine.cancelScript();
+    (void) engine.post ({ CommandType::emergencyFade, 0, 1.0, 0.0 });
+    if (active())
+    {
+        if (currentSessionTrack != 0)
+            db.endSessionTrack (currentSessionTrack, true);
+        currentSessionTrack = 0;
+        db.endSession (state.sessionId);
+    }
+    if (plan)
+        db.setTransitionStatus (plan->transitionId, "cancelled");
+    plan.reset();
+    next.reset();
+    state.phase = Phase::stopped;
+    state.secondsUntilTransition = -1.0;
+    setMessage ("Emergency stop: master faded out");
+    changed();
+}
+
+} // namespace aidj::control

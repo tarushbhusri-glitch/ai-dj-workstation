@@ -1052,4 +1052,183 @@ void LibraryDatabase::deleteHistoryAndFeedback()
     tx.commit();
 }
 
+//== Sessions ======================================================================
+std::int64_t LibraryDatabase::startSession (const std::string& mode, const std::string& config)
+{
+    auto s = db->prepare ("INSERT INTO dj_session (mode, config, started_at) VALUES (?1, ?2, ?3)");
+    s.bind (1, mode).bind (2, config).bind (3, utcNowIso());
+    s.run();
+    return db->lastInsertId();
+}
+
+void LibraryDatabase::endSession (std::int64_t sessionId)
+{
+    auto s = db->prepare ("UPDATE dj_session SET ended_at = ?2 WHERE id = ?1 AND ended_at IS NULL");
+    s.bind (1, sessionId).bind (2, utcNowIso());
+    s.run();
+}
+
+void LibraryDatabase::addSessionOverride (std::int64_t sessionId)
+{
+    auto s = db->prepare ("UPDATE dj_session SET user_overrides = user_overrides + 1 WHERE id = ?1");
+    s.bind (1, sessionId);
+    s.run();
+}
+
+std::vector<SessionRecord> LibraryDatabase::sessions (int limit)
+{
+    auto s = db->prepare ("SELECT s.id, s.mode, s.config, s.started_at, COALESCE(s.ended_at, ''), s.user_overrides,"
+                          " (SELECT COUNT(*) FROM session_track st WHERE st.session_id = s.id)"
+                          " FROM dj_session s ORDER BY s.started_at DESC, s.id DESC LIMIT ?1");
+    s.bind (1, std::max (1, limit));
+    std::vector<SessionRecord> out;
+    while (s.step())
+    {
+        SessionRecord r;
+        r.id = s.getInt (0);
+        r.mode = s.getText (1);
+        r.config = s.getText (2);
+        r.startedAt = s.getText (3);
+        r.endedAt = s.getText (4);
+        r.userOverrides = static_cast<int> (s.getInt (5));
+        r.trackCount = static_cast<int> (s.getInt (6));
+        out.push_back (std::move (r));
+    }
+    return out;
+}
+
+std::int64_t LibraryDatabase::addSessionTrack (std::int64_t sessionId, std::int64_t trackId, const std::string& chosenBy)
+{
+    auto s = db->prepare ("INSERT INTO session_track (session_id, track_id, position, started_at, chosen_by)"
+                          " VALUES (?1, ?2, (SELECT COALESCE(MAX(position), 0) + 1 FROM session_track WHERE session_id = ?1), ?3, ?4)");
+    s.bind (1, sessionId).bind (2, trackId).bind (3, utcNowIso()).bind (4, chosenBy);
+    s.run();
+    return db->lastInsertId();
+}
+
+void LibraryDatabase::endSessionTrack (std::int64_t sessionTrackId, bool skipped)
+{
+    auto s = db->prepare ("UPDATE session_track SET ended_at = ?2, skipped = ?3 WHERE id = ?1");
+    s.bind (1, sessionTrackId).bind (2, utcNowIso()).bind (3, skipped ? 1 : 0);
+    s.run();
+}
+
+std::vector<SessionTrackRecord> LibraryDatabase::sessionTracks (std::int64_t sessionId)
+{
+    auto s = db->prepare ("SELECT st.id, st.session_id, COALESCE(st.track_id, 0), st.position, COALESCE(st.started_at, ''),"
+                          " COALESCE(st.ended_at, ''), st.skipped, st.chosen_by, COALESCE(t.title, ''), COALESCE(t.artist, '')"
+                          " FROM session_track st LEFT JOIN track t ON t.id = st.track_id"
+                          " WHERE st.session_id = ?1 ORDER BY st.position");
+    s.bind (1, sessionId);
+    std::vector<SessionTrackRecord> out;
+    while (s.step())
+    {
+        SessionTrackRecord r;
+        r.id = s.getInt (0);
+        r.sessionId = s.getInt (1);
+        r.trackId = s.getInt (2);
+        r.position = static_cast<int> (s.getInt (3));
+        r.startedAt = s.getText (4);
+        r.endedAt = s.getText (5);
+        r.skipped = s.getInt (6) != 0;
+        r.chosenBy = s.getText (7);
+        r.title = s.getText (8);
+        r.artist = s.getText (9);
+        out.push_back (std::move (r));
+    }
+    return out;
+}
+
+std::int64_t LibraryDatabase::addTransition (const TransitionRecord& t)
+{
+    auto s = db->prepare ("INSERT INTO transition (session_id, outgoing_track_id, incoming_track_id, exit_s, entry_s, duration_s,"
+                          " technique, tempo_settings, score, score_breakdown, status, explanation, user_override, created_at)"
+                          " VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)");
+    if (t.sessionId > 0) s.bind (1, t.sessionId); else s.bindNull (1);
+    if (t.outgoingTrackId > 0) s.bind (2, t.outgoingTrackId); else s.bindNull (2);
+    if (t.incomingTrackId > 0) s.bind (3, t.incomingTrackId); else s.bindNull (3);
+    s.bind (4, t.exitSeconds).bind (5, t.entrySeconds).bind (6, t.durationSeconds).bind (7, t.technique)
+        .bind (8, t.tempoSettings).bind (9, t.score).bind (10, t.scoreBreakdown)
+        .bind (11, t.status.empty() ? std::string ("planned") : t.status).bind (12, t.explanation)
+        .bind (13, t.userOverride ? 1 : 0).bind (14, utcNowIso());
+    s.run();
+    return db->lastInsertId();
+}
+
+void LibraryDatabase::setTransitionStatus (std::int64_t transitionId, const std::string& status)
+{
+    auto s = db->prepare ("UPDATE transition SET status = ?2, user_override = user_override OR (?2 = 'overridden') WHERE id = ?1");
+    s.bind (1, transitionId).bind (2, status);
+    s.run();
+}
+
+void LibraryDatabase::rateTransition (std::int64_t transitionId, int rating)
+{
+    auto s = db->prepare ("UPDATE transition SET rating = ?2 WHERE id = ?1");
+    s.bind (1, transitionId).bind (2, std::clamp (rating, -1, 1));
+    s.run();
+}
+
+std::vector<TransitionRecord> LibraryDatabase::transitions (std::int64_t sessionId)
+{
+    auto s = db->prepare ("SELECT id, COALESCE(session_id, 0), COALESCE(outgoing_track_id, 0), COALESCE(incoming_track_id, 0),"
+                          " COALESCE(exit_s, 0), COALESCE(entry_s, 0), COALESCE(duration_s, 0), technique, tempo_settings,"
+                          " COALESCE(score, 0), score_breakdown, status, explanation, user_override, rating, created_at"
+                          " FROM transition WHERE session_id = ?1 ORDER BY id");
+    s.bind (1, sessionId);
+    std::vector<TransitionRecord> out;
+    while (s.step())
+    {
+        TransitionRecord r;
+        r.id = s.getInt (0);
+        r.sessionId = s.getInt (1);
+        r.outgoingTrackId = s.getInt (2);
+        r.incomingTrackId = s.getInt (3);
+        r.exitSeconds = s.getDouble (4);
+        r.entrySeconds = s.getDouble (5);
+        r.durationSeconds = s.getDouble (6);
+        r.technique = s.getText (7);
+        r.tempoSettings = s.getText (8);
+        r.score = s.getDouble (9);
+        r.scoreBreakdown = s.getText (10);
+        r.status = s.getText (11);
+        r.explanation = s.getText (12);
+        r.userOverride = s.getInt (13) != 0;
+        if (! s.isNull (14))
+            r.rating = static_cast<int> (s.getInt (14));
+        r.createdAt = s.getText (15);
+        out.push_back (std::move (r));
+    }
+    return out;
+}
+
+std::int64_t LibraryDatabase::addFeedback (const std::string& kind, const std::string& targetType, std::int64_t targetId,
+                                           const std::string& value)
+{
+    auto s = db->prepare ("INSERT INTO feedback (kind, target_type, target_id, value, created_at) VALUES (?1, ?2, ?3, ?4, ?5)");
+    s.bind (1, kind).bind (2, targetType).bind (3, targetId).bind (4, value).bind (5, utcNowIso());
+    s.run();
+    return db->lastInsertId();
+}
+
+std::vector<FeedbackRecord> LibraryDatabase::feedback (int limit)
+{
+    auto s = db->prepare ("SELECT id, kind, target_type, COALESCE(target_id, 0), value, created_at FROM feedback"
+                          " ORDER BY id DESC LIMIT ?1");
+    s.bind (1, std::max (1, limit));
+    std::vector<FeedbackRecord> out;
+    while (s.step())
+    {
+        FeedbackRecord r;
+        r.id = s.getInt (0);
+        r.kind = s.getText (1);
+        r.targetType = s.getText (2);
+        r.targetId = s.getInt (3);
+        r.value = s.getText (4);
+        r.createdAt = s.getText (5);
+        out.push_back (std::move (r));
+    }
+    return out;
+}
+
 } // namespace aidj::data

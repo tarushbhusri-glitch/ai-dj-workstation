@@ -27,6 +27,7 @@ include(AidjWarnings)
 add_subdirectory(src/core)    # Pure C++20, no JUCE: shared business logic
 add_subdirectory(src/data)    # SQLite persistence (pure C++)
 add_subdirectory(src/analysis) # Music intelligence DSP (pure C++)
+add_subdirectory(src/brain)   # AI DJ decisions: compatibility, selection, transition plans (pure C++)
 add_subdirectory(src/audio)   # JUCE-backed audio engine
 add_subdirectory(src/control) # DJ control layer and background services
 add_subdirectory(src/app)     # Desktop GUI application
