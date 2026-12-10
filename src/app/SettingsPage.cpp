@@ -1,5 +1,7 @@
 #include "SettingsPage.h"
 
+#include "SettingsPanels.h"
+
 namespace aidj::app
 {
 
@@ -36,6 +38,22 @@ public:
         copilotCaption.setText ("CO-PILOT AUTOMATION LEVEL", juce::dontSendNotification);
         addAndMakeVisible (levelCaption);
         addAndMakeVisible (copilotCaption);
+        weights = std::make_unique<AiWeightsPanel> (services);
+        weights->onMessage = [this] (const juce::String& m) { if (page.onMessage) page.onMessage (m); };
+        midiPanel = std::make_unique<MidiPanel> (services);
+        midiPanel->onMessage = [this] (const juce::String& m) { if (page.onMessage) page.onMessage (m); };
+        servicesPanel = std::make_unique<ServicesPanel> (services);
+        addAndMakeVisible (*weights);
+        addAndMakeVisible (*midiPanel);
+        addAndMakeVisible (*servicesPanel);
+        for (auto* l : { &weightsHeading, &midiHeading, &servicesHeading })
+        {
+            styleValue (*l, Fonts::title());
+            addAndMakeVisible (l);
+        }
+        weightsHeading.setText ("AI DJ scoring and learning", juce::dontSendNotification);
+        midiHeading.setText ("MIDI controllers", juce::dontSendNotification);
+        servicesHeading.setText ("Music sources", juce::dontSendNotification);
 
         for (auto* l : { &audioHeading, &libraryHeading, &privacyHeading, &aboutHeading })
         {
@@ -119,6 +137,7 @@ public:
 
     void refresh()
     {
+        weights->refresh();
         levelBox.setSelectedId (services.beginnerInterface() ? 1 : 2, juce::dontSendNotification);
         copilotBox.setSelectedId (static_cast<int> (services.autoDj().status().copilotLevel) + 1, juce::dontSendNotification);
         folders = services.db().watchFolders();
@@ -158,10 +177,16 @@ public:
             copilotBox.setBounds (row);
         }
         area.removeFromTop (24);
+        weightsHeading.setBounds (area.removeFromTop (30));
+        weights->setBounds (area.removeFromTop (AiWeightsPanel::kHeight).withWidth (std::min (area.getWidth(), 900)));
+        area.removeFromTop (24);
         audioHeading.setBounds (area.removeFromTop (30));
         audioHelp.setBounds (area.removeFromTop (36));
         deviceSelector.setBounds (area.removeFromTop (300).withWidth (std::min (area.getWidth(), 620)));
         deviceStatus.setBounds (area.removeFromTop (22));
+        area.removeFromTop (24);
+        midiHeading.setBounds (area.removeFromTop (30));
+        midiPanel->setBounds (area.removeFromTop (MidiPanel::kHeight).withWidth (std::min (area.getWidth(), 900)));
         area.removeFromTop (24);
         libraryHeading.setBounds (area.removeFromTop (30));
         watchCaption.setBounds (area.removeFromTop (20));
@@ -173,6 +198,9 @@ public:
         openData.setBounds (dataRow.removeFromRight (160).withTrimmedLeft (8));
         dataInfo.setBounds (dataRow);
         area.removeFromTop (24);
+        servicesHeading.setBounds (area.removeFromTop (30));
+        servicesPanel->setBounds (area.removeFromTop (ServicesPanel::kHeight).withWidth (std::min (area.getWidth(), 900)));
+        area.removeFromTop (24);
         privacyHeading.setBounds (area.removeFromTop (30));
         privacyInfo.setBounds (area.removeFromTop (36));
         deleteHistory.setBounds (area.removeFromTop (Spacing::controlHeight).withWidth (300));
@@ -181,7 +209,7 @@ public:
         about.setBounds (area.removeFromTop (60));
     }
 
-    static constexpr int kHeight = 1080;
+    static constexpr int kHeight = 1080 + 54 + AiWeightsPanel::kHeight + 54 + MidiPanel::kHeight + 54 + ServicesPanel::kHeight;
 
 private:
     SettingsPage& page;
@@ -195,6 +223,10 @@ private:
     juce::TextButton removeWatch { "Stop watching" }, openData { "Open data folder" },
                      deleteHistory { "Delete listening history and feedback" };
     std::vector<data::WatchFolder> folders;
+    juce::Label weightsHeading, midiHeading, servicesHeading;
+    std::unique_ptr<AiWeightsPanel> weights;
+    std::unique_ptr<MidiPanel> midiPanel;
+    std::unique_ptr<ServicesPanel> servicesPanel;
 };
 
 SettingsPage::SettingsPage (AppServices& s) : services (s)

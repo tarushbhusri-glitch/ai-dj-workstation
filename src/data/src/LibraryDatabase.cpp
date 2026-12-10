@@ -1057,6 +1057,13 @@ void LibraryDatabase::deleteSession (std::int64_t sessionId)
     tx.commit();
 }
 
+void LibraryDatabase::deleteFeedback()
+{
+    Database::Transaction tx (*db);
+    db->exec ("DELETE FROM feedback; UPDATE transition SET rating = NULL;");
+    tx.commit();
+}
+
 void LibraryDatabase::deleteHistoryAndFeedback()
 {
     Database::Transaction tx (*db);

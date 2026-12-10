@@ -1,5 +1,7 @@
 #include "AppServices.h"
 
+#include "MidiController.h"
+
 #include "aidj/control/DemoLibrary.h"
 
 #include <algorithm>
@@ -46,6 +48,21 @@ AppServices::AppServices (control::AppPaths paths, bool openAudio)
     autoDjController->setCopilotLevel (static_cast<control::CopilotLevel> (
         std::clamp (std::atoi (database->setting ("ai.copilotLevel", "2").c_str()), 0, 2)));
 
+    {
+        // Saved compatibility weights: "rhythm,structure,energy,harmonic,vocal,genreMood".
+        const auto parts = juce::StringArray::fromTokens (juce::String (database->setting ("ai.weights", "")), ",", "");
+        if (parts.size() == 6)
+        {
+            brain::CompatibilityWeights w;
+            double* v[] = { &w.rhythm, &w.structure, &w.energy, &w.harmonic, &w.vocal, &w.genreMood };
+            for (int i = 0; i < 6; ++i)
+                *v[i] = juce::jlimit (0.0, 100.0, parts[i].getDoubleValue());
+            if (w.total() > 0.0)
+                autoDjController->setWeights (w);
+        }
+    }
+    midiController = std::make_unique<MidiController> (*this);
+
     scannerListener = std::make_unique<ScannerListener> (*this);
     libraryScanner->addChangeListener (scannerListener.get());
 
@@ -69,6 +86,7 @@ AppServices::AppServices (control::AppPaths paths, bool openAudio)
 AppServices::~AppServices()
 {
     stopTimer();
+    midiController.reset();
     libraryScanner->removeChangeListener (scannerListener.get());
     if (audioOpen)
     {
@@ -137,6 +155,14 @@ juce::String AppServices::playSet (const juce::String& request, std::vector<std:
     const auto error = autoDjController->start (r, control::DjMode::autopilot, 0, {}, std::move (trackIds));
     sendChangeMessage();
     return juce::String::fromUTF8 (error.c_str());
+}
+
+void AppServices::setWeights (const brain::CompatibilityWeights& w)
+{
+    autoDjController->setWeights (w);
+    const auto text = juce::String (w.rhythm) + "," + juce::String (w.structure) + "," + juce::String (w.energy) + ","
+                      + juce::String (w.harmonic) + "," + juce::String (w.vocal) + "," + juce::String (w.genreMood);
+    database->setSetting ("ai.weights", text.toStdString());
 }
 
 juce::String AppServices::switchMode (int mode)

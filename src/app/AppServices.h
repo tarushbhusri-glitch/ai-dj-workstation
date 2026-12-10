@@ -24,6 +24,8 @@
 namespace aidj::app
 {
 
+class MidiController;
+
 class AppServices final : private juce::Timer, public juce::ChangeBroadcaster
 {
 public:
@@ -42,6 +44,7 @@ public:
     [[nodiscard]] control::AnalysisService& analysis() noexcept { return *analysisService; }
     [[nodiscard]] control::DeckController& deck (int index) noexcept { return *decks[static_cast<std::size_t> (index)]; }
     [[nodiscard]] control::AutoDj& autoDj() noexcept { return *autoDjController; }
+    [[nodiscard]] MidiController& midi() noexcept { return *midiController; }
 
     [[nodiscard]] const juce::String& audioError() const noexcept { return deviceError; }
     [[nodiscard]] juce::String deviceSummary() { return audio::describeCurrentDevice (deviceManager); }
@@ -68,6 +71,9 @@ public:
     juce::String switchMode (int mode);   // 0 manual, 1 co-pilot, 2 autopilot
     [[nodiscard]] int currentMode() const;   // same numbering
 
+    /** AI DJ compatibility weights (Settings), saved and applied from the next choice. */
+    void setWeights (const brain::CompatibilityWeights& w);
+
     //== Interface level (spec 12.2 / 12.3) =======================================
     [[nodiscard]] bool beginnerInterface();
     void setBeginnerInterface (bool beginner);
@@ -91,6 +97,7 @@ private:
     std::unique_ptr<control::AnalysisService> analysisService;
     std::array<std::unique_ptr<control::DeckController>, kNumDecks> decks;
     std::unique_ptr<control::AutoDj> autoDjController;
+    std::unique_ptr<MidiController> midiController;
 
     struct ScannerListener;
     std::unique_ptr<ScannerListener> scannerListener;

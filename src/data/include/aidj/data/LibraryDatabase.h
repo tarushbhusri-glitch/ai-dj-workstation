@@ -271,6 +271,8 @@ public:
     //== Data deletion (spec Part 15 "user-accessible data deletion") =============
     /** Removes listening history, sessions, transitions and feedback; keeps the library. */
     void deleteHistoryAndFeedback();
+    /** Removes likes, skips and transition ratings (the AI's learned preferences). */
+    void deleteFeedback();
 
 private:
     void migrate();

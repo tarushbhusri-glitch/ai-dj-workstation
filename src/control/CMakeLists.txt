@@ -8,6 +8,8 @@ add_library(aidj_control STATIC
     src/DemoLibrary.cpp
     src/DeckController.cpp
     src/LibraryScanner.cpp
+    src/MidiMapping.cpp
+    src/MusicServices.cpp
     src/SessionReport.cpp
     src/TrackLoadService.cpp)
 add_library(aidj::control ALIAS aidj_control)

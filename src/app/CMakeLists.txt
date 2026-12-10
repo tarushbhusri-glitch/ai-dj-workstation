@@ -17,9 +17,11 @@ target_sources(AiDjWorkstation PRIVATE
     LibraryPage.cpp
     Main.cpp
     MainComponent.cpp
+    MidiController.cpp
     MixerPanel.cpp
     SetPlannerPage.cpp
     SettingsPage.cpp
+    SettingsPanels.cpp
     StudioPage.cpp
     Theme.cpp
     TrackBrowser.cpp

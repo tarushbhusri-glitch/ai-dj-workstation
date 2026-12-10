@@ -3,6 +3,8 @@
 #include "aidj/analysis/DemoTrack.h"
 #include "aidj/control/AnalysisService.h"
 #include "aidj/control/AutoDj.h"
+#include "aidj/control/MidiMapping.h"
+#include "aidj/control/MusicServices.h"
 #include "aidj/control/SessionReport.h"
 #include "aidj/control/DemoLibrary.h"
 #include "aidj/control/DeckController.h"
@@ -755,4 +757,85 @@ TEST_CASE ("Switching between Manual, Autopilot and Co-pilot never interrupts th
         CHECK (db.sessionTracks (sid).empty());
         CHECK (db.transitions (sid).empty());
     }
+}
+
+TEST_CASE ("MIDI learn, mapping and saved mappings", "[control][midi]")
+{
+    using control::MidiAction;
+    using control::MidiEvent;
+    control::MidiMap map;
+    CHECK_FALSE (map.process ({ MidiEvent::Kind::controlChange, 1, 7, 100 }));
+
+    // Learn: move the fader you want for deck B's volume.
+    map.beginLearn (MidiAction::volume, 1);
+    CHECK (map.isLearning());
+    CHECK_FALSE (map.learn ({ MidiEvent::Kind::noteOff, 1, 40, 0 }));   // releases are ignored
+    CHECK (map.learn ({ MidiEvent::Kind::controlChange, 2, 7, 90 }));
+    CHECK_FALSE (map.isLearning());
+    auto c = map.process ({ MidiEvent::Kind::controlChange, 2, 7, 127 });
+    REQUIRE (c);
+    CHECK (c->action == MidiAction::volume);
+    CHECK (c->deck == 1);
+    CHECK_THAT (c->value, WithinAbs (1.0, 1e-9));
+    CHECK_FALSE (map.process ({ MidiEvent::Kind::controlChange, 1, 7, 127 }));   // other channel
+
+    // Buttons act on press, not release; a note-on with velocity 0 is a release.
+    map.beginLearn (MidiAction::playPause, 0);
+    REQUIRE (map.learn ({ MidiEvent::Kind::noteOn, 1, 60, 127 }));
+    c = map.process ({ MidiEvent::Kind::noteOn, 1, 60, 100 });
+    REQUIRE (c);
+    CHECK (c->press);
+    CHECK_FALSE (map.process ({ MidiEvent::Kind::noteOn, 1, 60, 0 }));
+    CHECK_FALSE (map.process ({ MidiEvent::Kind::noteOff, 1, 60, 0 }));
+    CHECK (map.find (MidiAction::playPause, 0)->describe() == "Note C3 ch 1");
+
+    // Jog wheels are relative (two's complement around 0).
+    map.beginLearn (MidiAction::jog, 0);
+    REQUIRE (map.learn ({ MidiEvent::Kind::controlChange, 1, 33, 1 }));
+    CHECK (map.find (MidiAction::jog, 0)->relative);
+    CHECK (map.process ({ MidiEvent::Kind::controlChange, 1, 33, 3 })->value > 0.0);
+    CHECK (map.process ({ MidiEvent::Kind::controlChange, 1, 33, 125 })->value < 0.0);
+
+    // One control, one action: learning the same button for another action moves it.
+    map.beginLearn (MidiAction::aiMixNow, 0);
+    REQUIRE (map.learn ({ MidiEvent::Kind::noteOn, 1, 60, 127 }));
+    CHECK (map.find (MidiAction::playPause, 0) == nullptr);
+    CHECK (map.process ({ MidiEvent::Kind::noteOn, 1, 60, 127 })->action == MidiAction::aiMixNow);
+
+    // Save and load; broken lines are counted and skipped.
+    const auto text = map.save();
+    control::MidiMap other;
+    CHECK (other.load (text + "nonsense line\nvolume 0 cc 99 7 0\n") == 2);
+    CHECK (other.all().size() == map.all().size());
+    CHECK (other.save() == text);
+    other.clear (MidiAction::volume, 1);
+    CHECK (other.find (MidiAction::volume, 1) == nullptr);
+}
+
+TEST_CASE ("Music services are listed honestly and credentials are never stored in plain text", "[control][services]")
+{
+    const auto& services = control::musicServices();
+    REQUIRE_FALSE (services.empty());
+    int available = 0;
+    for (const auto& s : services)
+    {
+        CHECK_FALSE (s.detail.empty());
+        if (s.status == control::MusicService::Status::available)
+        {
+            ++available;
+            CHECK (s.id == "local");   // only local files actually work
+        }
+    }
+    CHECK (available == 1);
+#if defined(_WIN32)
+    REQUIRE (control::CredentialStore::available());
+    REQUIRE (control::CredentialStore::store ("test", "unit", "s3cret").empty());
+    CHECK (control::CredentialStore::load ("test", "unit") == "s3cret");
+    CHECK (control::CredentialStore::remove ("test", "unit"));
+    CHECK (control::CredentialStore::load ("test", "unit").empty());
+#else
+    CHECK_FALSE (control::CredentialStore::available());
+    CHECK_FALSE (control::CredentialStore::store ("test", "unit", "s3cret").empty());
+    CHECK (control::CredentialStore::load ("test", "unit").empty());
+#endif
 }

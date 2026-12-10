@@ -9,6 +9,7 @@
 //        Add --screenshots <folder> to save a PNG of each page.
 
 #include "MainComponent.h"
+#include "MidiController.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -229,6 +230,19 @@ private:
             {
                 ok = false;
                 notes << "set planner planned no tracks; ";
+            }
+            // MIDI: learn a fader for deck B's volume and move it.
+            {
+                auto& midi = m.appServices().midi();
+                midi.beginLearn (control::MidiAction::volume, 1);
+                midi.handle ({ control::MidiEvent::Kind::controlChange, 1, 7, 100 });
+                midi.handle ({ control::MidiEvent::Kind::controlChange, 1, 7, 0 });
+                if (midi.map().find (control::MidiAction::volume, 1) == nullptr)
+                {
+                    ok = false;
+                    notes << "MIDI learn failed; ";
+                }
+                midi.handle ({ control::MidiEvent::Kind::controlChange, 1, 7, 127 });
             }
             if (screenshotDir != juce::File())
                 saveScreenshots (m);
