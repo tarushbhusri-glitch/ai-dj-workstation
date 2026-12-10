@@ -107,7 +107,8 @@ jobs:
           Copy-Item docs/USER_GUIDE.md dist/
           Copy-Item docs/DEPENDENCY_LICENCES.md dist/
           Copy-Item installer/LICENSE.txt dist/
-          cmake -DDEPS=build/windows/_deps -DSOURCE=. -DOUT=dist/THIRD_PARTY_NOTICES.txt -P cmake/ThirdPartyNotices.cmake
+          # Quote -D arguments: PowerShell splits unquoted ones at the dot.
+          cmake "-DDEPS=build/windows/_deps" "-DSOURCE=$PWD" "-DOUT=dist/THIRD_PARTY_NOTICES.txt" -P cmake/ThirdPartyNotices.cmake
           if ($LASTEXITCODE -ne 0) { throw "Could not write the third-party notices" }
 
       - name: Build the installer (Inno Setup)
