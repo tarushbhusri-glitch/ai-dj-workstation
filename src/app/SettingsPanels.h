@@ -77,4 +77,22 @@ private:
     juce::Label help;
 };
 
+/** Updates (spec Milestone 7): a manual, opt-in check against an HTTPS manifest. */
+class UpdatesPanel final : public juce::Component
+{
+public:
+    explicit UpdatesPanel (AppServices& services);
+    ~UpdatesPanel() override;
+    void resized() override;
+    static constexpr int kHeight = 110;
+
+private:
+    void check();
+    AppServices& services;
+    juce::Label info, result;
+    juce::TextButton checkButton { "Check for updates" }, openButton { "Open download page" };
+    juce::String feedUrl, downloadUrl;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+};
+
 } // namespace aidj::app

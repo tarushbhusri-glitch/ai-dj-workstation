@@ -4,7 +4,9 @@ An AI-powered DJ workstation for Windows (C++20, JUCE 9, CMake). The long-term g
 understands music: it analyses tracks, plans transitions and mixes autonomously, while a human can
 take over at any time. See [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md).
 
-**Current status: Milestones 0-4 complete.** What works today:
+**Current status: version 1.0.0, Milestones 0-7 complete** (public release waits on the licensing
+decisions in [docs/LICENSING.md](docs/LICENSING.md)). User guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
+What works today:
 
 * **Music library**: import folders or files (WAV, AIFF, FLAC, Ogg, Opus, MP3, M4A/AAC), tags,
   playlists, ratings, search, missing-file relinking, duplicate detection. Files are never modified.
@@ -18,6 +20,15 @@ take over at any time. See [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREME
   loop-out, echo or reverb out, quick cut, mid-song mixes) and performs it beat-matched. Co-pilot
   suggests and waits for your approval. Pick another, Mix now, Play longer, Update plan, Stop and
   Emergency stop are always available, and you can grab any control at any time.
+* **Manual, Co-pilot and Autopilot** modes, switchable mid-set without interrupting the music;
+  beginner (default) and professional interfaces.
+* **Learns your taste** from likes, skips, the alternatives you pick and thumbs on transitions,
+  and understands requests such as "start with familiar songs", "no techno", "increase the energy
+  gradually".
+* **Set planner** (Playlists and Sets): plan a whole set, see its energy curve and why each track
+  is there, edit / lock / re-plan, save as playlist, export M3U, play it with Autopilot.
+* **Session History** with every track and transition, ratings afterwards, text / CSV export.
+* **MIDI controllers** with MIDI learn. **Windows installer** and opt-in update check.
 * **Try it without music**: AI DJ Studio > *Add demo tracks* creates synthetic dance tracks.
 
 ## Build on Windows
@@ -41,6 +52,10 @@ Outputs:
 |---|---|
 | `build\windows\src\app\AiDjWorkstation_artefacts\Release\AiDjWorkstation.exe` | The desktop app |
 | `build\windows\src\tools\Release\aidj_playcheck.exe` | Command-line device/playback check |
+| `build\windows\src\tools\Release\aidj_automix.exe`, `aidj_analyze.exe` | Offline AI DJ set / analysis of one file |
+
+Installer (needs Inno Setup 6): run the *Package* commands from the CI workflow to fill `dist\`,
+then `ISCC /DAppVersion=1.0.0 installer\AiDjWorkstation.iss` (writes `installer-output\`).
 
 Without presets (equivalent):
 
@@ -87,8 +102,10 @@ Check playback on your speakers from the command line:
 `.github/workflows/windows.yml` builds and tests with both VS 2022 (`windows-2022`) and VS 2026
 (`windows-latest`) for every push, runs a GUI smoke test (import, analyse, play, start Autopilot,
 screenshot every page) and an offline Autopilot set that fails if any blend drifts off the beat.
-Artifacts: `AiDjWorkstation-windows-x64` (the .exe files), `-screenshots`, and
-`AiDjWorkstation-autopilot-demo-mix` (the rendered demo set and its decision report).
+It also builds the Windows installer and tests it (silent install, run, uninstall).
+Artifacts: `AiDjWorkstation-setup` (the installer), `AiDjWorkstation-windows-x64` (portable .exe
+files), `-screenshots`, and `AiDjWorkstation-autopilot-demo-mix` (the rendered demo set and its
+decision report). Releasing: [docs/RELEASE.md](docs/RELEASE.md).
 
 ## Repository layout
 
@@ -98,15 +115,20 @@ src/data     SQLite library: tracks, analysis, playlists, sessions, transitions,
 src/analysis Music intelligence (pure C++ DSP): tempo, grid, key, energy, sections, mix points
 src/brain    AI DJ decisions (pure C++): requests, compatibility, track selection, transition plans
 src/audio    Real-time audio engine, track loading, device settings (JUCE)
-src/control  DJ control: decks, library scanner, analysis service, Autopilot (AutoDj)
+src/control  DJ control: decks, scanner, analysis service, Autopilot (AutoDj), MIDI mapping,
+             session reports, music services, update check
 src/app      Desktop GUI (presentation layer only)
 src/tools    aidj_playcheck, aidj_analyze, aidj_automix command-line tools
 tests        Catch2 unit/integration tests + fixtures
-docs         Requirements, architecture, schema, roadmap, testing, licences, decisions, AI research
+docs         User guide, requirements, architecture, schema, roadmap, testing, security audit,
+             licensing, release process, licences, decisions, AI research
+installer    Inno Setup script and licence notice
+resources    App icon
 cmake        Dependency pinning and warning settings
 ```
 
 ## Licensing
 
 JUCE is dual-licensed (AGPLv3 or a commercial JUCE licence). A closed-source commercial release of
-this app needs a commercial JUCE licence. See [docs/DEPENDENCY_LICENCES.md](docs/DEPENDENCY_LICENCES.md).
+this app needs a commercial JUCE licence. See [docs/LICENSING.md](docs/LICENSING.md) and
+[docs/DEPENDENCY_LICENCES.md](docs/DEPENDENCY_LICENCES.md).

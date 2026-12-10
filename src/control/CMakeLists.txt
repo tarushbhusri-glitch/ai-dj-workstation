@@ -11,7 +11,8 @@ add_library(aidj_control STATIC
     src/MidiMapping.cpp
     src/MusicServices.cpp
     src/SessionReport.cpp
-    src/TrackLoadService.cpp)
+    src/TrackLoadService.cpp
+    src/UpdateCheck.cpp)
 add_library(aidj::control ALIAS aidj_control)
 target_include_directories(aidj_control PUBLIC include)
 target_link_libraries(aidj_control PUBLIC aidj::audio aidj::data aidj::analysis aidj::brain)

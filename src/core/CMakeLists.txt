@@ -9,7 +9,8 @@ add_library(aidj_core STATIC
     src/MixerMath.cpp
     src/TagReader.cpp
     src/SupportedFormats.cpp
-    src/TimeFormat.cpp)
+    src/TimeFormat.cpp
+    src/Version.cpp)
 add_library(aidj::core ALIAS aidj_core)
 target_include_directories(aidj_core PUBLIC include)
 target_compile_features(aidj_core PUBLIC cxx_std_20)

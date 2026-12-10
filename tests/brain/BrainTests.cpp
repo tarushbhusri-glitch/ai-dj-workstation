@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <memory>
 
@@ -686,4 +687,39 @@ TEST_CASE ("the set planner plans, edits, re-plans and exports a whole set", "[b
     const auto small = tiny.plan (lib);
     REQUIRE_FALSE (small.notes.empty());
     CHECK (small.totalMinutes < 180.0);
+}
+
+TEST_CASE ("performance: choosing and planning stay fast with a large library", "[brain][perf]")
+{
+    // A large library: 3000 analysed tracks sharing a few analyses (memory stays small).
+    std::vector<Candidate> templates;
+    for (int i = 0; i < 24; ++i)
+        templates.push_back (makeTrack (i + 1, 118.0 + i % 12, key (i % 12, i % 2 == 0), 0.3 + 0.025 * i,
+                                        i % 3 == 0 ? "house" : i % 3 == 1 ? "techno" : "pop"));
+    std::vector<Candidate> lib;
+    for (int i = 0; i < 3000; ++i)
+    {
+        auto c = templates[static_cast<std::size_t> (i % 24)];
+        c.id = i + 1;
+        c.artist = "Artist " + std::to_string (i % 400);
+        lib.push_back (std::move (c));
+    }
+    TrackSelector sel (parseSessionRequest ("2 hours of house and techno, build up"), 5);
+    SelectionContext ctx;
+    ctx.current = &lib[0];
+    ctx.sessionProgress = 0.4;
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto choices = sel.rank (lib, ctx, 6);
+    const auto rankMs = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+    REQUIRE (choices.size() == 6);
+
+    SetPlanner planner (parseSessionRequest ("2 hours of house and techno, build up"), 5);
+    const auto t1 = std::chrono::steady_clock::now();
+    const auto plan = planner.plan (std::vector<Candidate> (lib.begin(), lib.begin() + 1500));
+    const auto planMs = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t1).count();
+    REQUIRE (plan.entries.size() > 20);
+    WARN ("rank 3000 tracks: " << rankMs << " ms; plan a 2-hour set from 1500 tracks: " << planMs << " ms");
+    // Generous limits so slow CI machines and debug builds pass; real numbers are printed above.
+    CHECK (rankMs < 1500.0);
+    CHECK (planMs < 30000.0);
 }

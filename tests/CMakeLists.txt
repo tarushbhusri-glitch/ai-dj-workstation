@@ -77,3 +77,10 @@ if(TARGET aidj_automix)
     add_test(NAME "e2e: automix plays a beat-matched demo session"
              COMMAND aidj_automix --demo 3 --short --minutes 6 --out "${CMAKE_CURRENT_BINARY_DIR}/automix_demo.wav")
 endif()
+
+# --- Robustness: random / mutated input for every parser of external data -------
+add_executable(aidj_robustness_tests
+    robustness/RobustnessTests.cpp)
+target_link_libraries(aidj_robustness_tests PRIVATE aidj::control aidj::brain aidj::core Catch2::Catch2WithMain)
+aidj_set_warnings(aidj_robustness_tests)
+catch_discover_tests(aidj_robustness_tests TEST_PREFIX "robustness: ")

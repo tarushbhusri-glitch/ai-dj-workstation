@@ -8,8 +8,12 @@ namespace aidj::control
 
 namespace
 {
-std::string csvField (const std::string& s)
+std::string csvField (std::string s)
 {
+    // Spreadsheet formula injection: a cell starting with = + - @ (or a tab / CR) would be run as
+    // a formula when the CSV is opened in Excel. Prefix it with an apostrophe (OWASP advice).
+    if (! s.empty() && std::string ("=+-@\t\r").find (s.front()) != std::string::npos)
+        s.insert (s.begin(), '\'');
     if (s.find_first_of (",\"\n\r") == std::string::npos)
         return s;
     std::string out = "\"";

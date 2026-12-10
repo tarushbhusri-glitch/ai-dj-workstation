@@ -111,6 +111,24 @@ and fades the master in one second; touching a control the script is moving hand
 back to the user. Sessions, tracks, transitions (technique, timing, score breakdown, explanation,
 status) and feedback (rejected suggestions, overrides) are stored for history and learning.
 
+## Personalisation, planning and controllers (M6)
+
+* `brain::PreferenceModel` folds stored feedback (likes, skips, rejected / chosen suggestions,
+  transition thumbs) into bounded biases per track, artist, genre and technique. The selector
+  gives taste the top 20 points of a track's score; the planner multiplies technique options by
+  at most 15 %. Both explain themselves.
+* `brain::SetPlanner` runs the same selector over a simulated set clock to plan a whole set,
+  re-plan after a point around locked tracks, and export it. `AutoDj` plays a plan as a queue.
+* `control::MidiMap` (pure) + `app::MidiController` (JUCE MIDI inputs, message thread).
+* `control::musicServices` / `CredentialStore` (Windows Credential Manager).
+* `control::sessionReport` / `sessionCsv` for the history page and exports.
+
+## Distribution (M7)
+
+* Inno Setup installer (`installer/`), generated third-party notices (`cmake/ThirdPartyNotices.cmake`),
+  app icon (`resources/`), `core::Version` + `control::evaluateUpdateManifest` for the opt-in
+  update check (`AIDJ_UPDATE_FEED_URL`).
+
 ## Threads
 
 | Thread | Owner | Work |
@@ -120,3 +138,5 @@ status) and feedback (rejected suggestions, overrides) are stored for history an
 | Decode pool | `TrackLoadService` (2 threads) | decode files for the decks |
 | Library scanner | `LibraryScanner` | import, tags, fingerprints, relinking (own DB connection) |
 | Analysis | `AnalysisService` (low priority) | decode + analyse pending tracks (own DB connection) |
+| MIDI input | JUCE / WinMM | decode MIDI, hand it to the message thread |
+| Update check | short-lived thread (user-initiated) | one HTTPS request, result to the message thread |

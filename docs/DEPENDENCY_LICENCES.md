@@ -1,6 +1,6 @@
 # Dependency and Licence Register
 
-Last verified: 2026-12-09. Every dependency added to the build must be listed here first, with why
+Last verified: 2026-12-10. Every dependency added to the build must be listed here first, with why
 it is needed (spec Rule 7).
 
 ## In the build now
@@ -20,7 +20,8 @@ it is needed (spec Rule 7).
 | Catch2 | v3.16.1 | BSL-1.0 | Unit tests | test executables only, not shipped | none |
 | Windows Media Format SDK | OS component | Windows | WMA/MP3 via `JUCE_USE_WINDOWS_MEDIA_FORMAT` | OS DLL | none |
 
-Build tools (not shipped): CMake (BSD-3), MSVC (Visual Studio licence; Community edition has
+Build tools (not shipped): Inno Setup 6 (Inno Setup licence, free for commercial use; builds the
+installer), CMake (BSD-3), MSVC (Visual Studio licence; Community edition has
 organisation-size limits for commercial use, Build Tools likewise), GitHub Actions.
 
 Disabled on purpose: **ASIO** (needs Steinberg ASIO SDK licence agreement; can be added later,

@@ -206,10 +206,11 @@ std::string toM3u (const SetPlan& plan, const std::function<std::string (std::in
     for (const auto& e : plan.entries)
     {
         const auto path = pathOf ? pathOf (e.trackId) : std::string {};
-        if (path.empty())
-            continue;
-        s << "#EXTINF:" << static_cast<int> (std::lround (e.playMinutes * 60.0)) << "," << (labelOf ? labelOf (e.trackId) : std::string {})
-          << "\n" << path << "\n";
+        if (path.empty() || path.find_first_of ("\r\n") != std::string::npos)
+            continue;   // a line break in a path would inject extra playlist lines
+        auto label = labelOf ? labelOf (e.trackId) : std::string {};
+        std::replace_if (label.begin(), label.end(), [] (char c) { return c == '\r' || c == '\n'; }, ' ');
+        s << "#EXTINF:" << static_cast<int> (std::lround (e.playMinutes * 60.0)) << "," << label << "\n" << path << "\n";
     }
     return s.str();
 }

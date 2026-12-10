@@ -32,6 +32,22 @@ build\windows\tests\Release\aidj_audio_tests.exe "[realtime]"   # by Catch2 tag
 | Devices | device types enumerate without crashing (and WASAPI present on Windows); no-device description; device-state XML load/reject; settings path |
 | End-to-end | `aidj_playcheck --list-devices`, offline MP3 render PASS, missing file rejected; GUI `--smoke-test` launches the app, loads an MP3, writes a report and exits 0 |
 
+## Suites (Milestone 7)
+
+| Executable / step | What it proves |
+|---|---|
+| `aidj_core_tests` | queue, commands, formats, keys, tag readers (incl. malformed tags) |
+| `aidj_data_tests` | library, playlists, sessions, transitions, feedback, migrations |
+| `aidj_analysis_tests` | tempo, grid, key, sections and mix points on synthetic music |
+| `aidj_brain_tests` | request parsing (incl. the spec's house-party example), compatibility, selection, exclusions, favourites, learning, transition plans, set planner, performance limits |
+| `aidj_audio_tests` | decoding, engine playback, real-time safety, devices |
+| `aidj_control_tests` | decks, analysis service, Autopilot end to end through the engine, advanced transitions, mode switching, feedback, planned-set queue, session reports, MIDI learn, music services, update checks |
+| `aidj_robustness_tests` | thousands of random / mutated inputs for every parser of external data |
+| e2e (CTest) | `aidj_playcheck`, `aidj_automix` demo set must stay on the beat |
+| CI smoke test | launches the app, imports, analyses, starts Autopilot, plans a set, learns a MIDI control, screenshots every page |
+| CI installer test | silent install, installed app smoke test, silent uninstall |
+| Sanitizers (manual, Linux) | ASan + UBSan over core, brain, data and robustness suites |
+
 ## What is NOT automatically verified yet
 
 * Sound from real speakers. CI runners have no audio endpoint, so `--play` is a manual check on the
@@ -66,6 +82,6 @@ build\windows\tests\Release\aidj_audio_tests.exe "[realtime]"   # by Catch2 tag
 | 10 | User can intervene | M5 | mode-switch tests during render |
 | 11 | Continuous playback | M3 | soak test |
 | 12 | Model failure cannot stop audio | M2-M3 | fault injection |
-| 13 | Save session history | M6 | DB tests |
+| 13 | Save session history | M6 | DB tests + session report tests (done) |
 | 14 | Offline local playback | M0 (now) | all tests run offline after first dependency fetch |
 | 15 | Beginner / pro / AI modes | M5 | UI automation |

@@ -5,7 +5,8 @@ juce_add_gui_app(AiDjWorkstation
     COMPANY_NAME "AI DJ Workstation Project"
     BUNDLE_ID "com.aidjworkstation.app"
     VERSION ${PROJECT_VERSION}
-    MICROPHONE_PERMISSION_ENABLED FALSE)
+    MICROPHONE_PERMISSION_ENABLED FALSE
+    ICON_BIG "${PROJECT_SOURCE_DIR}/resources/AppIcon.png")
 
 target_sources(AiDjWorkstation PRIVATE
     AiAssistantPanel.cpp
@@ -35,4 +36,5 @@ set_target_properties(AiDjWorkstation PROPERTIES OUTPUT_NAME "AiDjWorkstation")
 
 target_compile_definitions(AiDjWorkstation PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:AiDjWorkstation,JUCE_PRODUCT_NAME>"
-    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:AiDjWorkstation,JUCE_VERSION>")
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:AiDjWorkstation,JUCE_VERSION>"
+    AIDJ_UPDATE_FEED_URL="${AIDJ_UPDATE_FEED_URL}")

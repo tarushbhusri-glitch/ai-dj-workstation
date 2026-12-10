@@ -7,11 +7,11 @@ Platform: Windows x64 (macOS deferred by product decision, architecture kept por
 | M0 Foundation | Working application foundation | **Complete** (2026-12-09) |
 | M1 Core DJ workstation | Working manual two-deck DJ app | **Complete** (2026-12-10) |
 | M2 Music intelligence | App analyses and describes songs | **Complete** (2026-12-10) |
-| M3 Initial AI DJ | Working automatic mixing engine | Planned |
-| M4 Advanced transitions | Mid-song, vocal-aware, stem transitions | Planned |
-| M5 Operating modes | Autopilot / Co-pilot / Manual, beginner + pro UI | Planned |
-| M6 Personalisation + integrations | Preferences, feedback, set planner, controllers | Planned |
-| M7 Commercial readiness | Packaging, updates, audits, licensing | Planned |
+| M3 Initial AI DJ | Working automatic mixing engine | **Complete** (2026-12-10) |
+| M4 Advanced transitions | Mid-song, vocal-aware, stem-style transitions | **Complete** (2026-12-10) |
+| M5 Operating modes | Autopilot / Co-pilot / Manual, beginner + pro UI | **Complete** (2026-12-10) |
+| M6 Personalisation + integrations | Preferences, feedback, set planner, history, controllers | **Complete** (2026-12-10) |
+| M7 Commercial readiness | Packaging, updates, audits, licensing | **Complete** (2026-12-10), release decisions open (see below) |
 
 ## M0 - Foundation (complete)
 
@@ -90,6 +90,36 @@ emergency stop. Beginner interface (default): Home with START MIXING / Create a 
 Mix / Explore Music, simple pickers in AI DJ Studio (genre, mood, energy, length, style, playlist),
 simplified decks; Professional interface adds hot cues, loops, beat jump, grid editing, key shift.
 
-## M6-M7
+## M6 - Personalisation, history, set planner, controllers (complete)
 
-As in the master spec Part 18. Detailed plans are written when the previous milestone closes.
+* **Learning from feedback**: likes, dislikes, skips, rejected suggestions, chosen alternatives
+  and thumbs on transitions build a transparent preference model (recency-weighted) that nudges
+  track choice (track, artist, genre) and the transition technique, always with a reason shown.
+  Settings shows what was learned and can forget it.
+* **Requests**: exclusions ("no techno", artists / tracks in the planner), favourites, "start with
+  familiar songs", "increase the energy gradually", "house party" is not a genre, "commercial" =
+  pop; Bollywood / bhangra and Latin / Afro genre families. Scoring weights are user settings.
+* **Set planner** (Playlists and Sets page): whole-set plans on a simulated set clock, energy
+  curve vs. tracks, notes when the library cannot fill the request, edit / lock / re-plan,
+  save as playlist, M3U / text export, play with Autopilot as a dynamic queue.
+* **Session History** page: tracks, who chose them, transitions with technique, score and
+  explanation; rate afterwards, save as playlist, export text / CSV, replay request, delete.
+* **MIDI controllers**: MIDI learn for deck, mixer and AI actions (relative jog wheels).
+* **Streaming services**: listed honestly as not available (no agreements, no fake sign-in);
+  Windows Credential Manager store ready for permitted integrations.
+
+## M7 - Commercial readiness (complete; owner decisions open)
+
+* Windows installer (Inno Setup): per-user install, Start menu, optional desktop icon, uninstaller
+  that keeps or deletes the library on request; built and silently installed, run and uninstalled
+  in CI on every push.
+* Opt-in update check (HTTPS manifest, never installs by itself), app icon, version 1.0.0.
+* Security audit (`docs/SECURITY_AUDIT.md`): three fixes, robustness (fuzz) suite, sanitizer runs.
+* Performance: ranking 3,000 tracks ~7 ms, planning a 2-hour set from 1,500 tracks ~0.1 s
+  (Release, Linux CI-class machine); offline 14-minute Autopilot render with analysis of 4 tracks
+  ~17 s. Real-time audio path unchanged (allocation-free callback test).
+* Docs: `USER_GUIDE.md`, `LICENSING.md`, `RELEASE.md`, `SECURITY_AUDIT.md`, `CHANGELOG.md`.
+
+Open decisions for the owner before a public release: JUCE licence (AGPLv3 vs commercial),
+product name / publisher, code-signing certificate, update server, and whether to add a learned
+beat tracker (Beat This!, MIT) and a commercially licensed stem model.

@@ -1,9 +1,9 @@
 # AI DJ Workstation - top-level build
-# Milestone 0: foundation (app shell, audio device selection, single-file playback, tests)
+# Windows desktop DJ application with an AI DJ (see README.md and docs/)
 cmake_minimum_required(VERSION 3.22)
 
 project(AiDjWorkstation
-    VERSION 0.1.0
+    VERSION 1.0.0
     DESCRIPTION "AI-powered DJ workstation"
     LANGUAGES C CXX)
 
@@ -19,6 +19,8 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 option(AIDJ_BUILD_TESTS "Build the unit/integration test suite" ON)
 option(AIDJ_BUILD_TOOLS "Build command-line tools (aidj_playcheck, aidj_analyze, aidj_automix)" ON)
 option(AIDJ_ENABLE_LTO "Link-time optimisation for release builds" ON)
+set(AIDJ_UPDATE_FEED_URL "" CACHE STRING
+    "HTTPS URL of the update manifest (JSON). Empty = no update checks in this build.")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(AidjDependencies)   # JUCE (+ Catch2 when tests are enabled)

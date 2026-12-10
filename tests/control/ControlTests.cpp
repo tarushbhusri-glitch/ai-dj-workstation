@@ -6,6 +6,7 @@
 #include "aidj/control/MidiMapping.h"
 #include "aidj/control/MusicServices.h"
 #include "aidj/control/SessionReport.h"
+#include "aidj/control/UpdateCheck.h"
 #include "aidj/control/DemoLibrary.h"
 #include "aidj/control/DeckController.h"
 #include "aidj/control/LibraryScanner.h"
@@ -838,4 +839,31 @@ TEST_CASE ("Music services are listed honestly and credentials are never stored 
     CHECK_FALSE (control::CredentialStore::store ("test", "unit", "s3cret").empty());
     CHECK (control::CredentialStore::load ("test", "unit").empty());
 #endif
+}
+
+TEST_CASE ("Update check: versions, manifests and safe links", "[control][updates]")
+{
+    using core::Version;
+    REQUIRE (Version::parse ("1.2.3"));
+    CHECK (Version::parse ("v1.2")->toString() == "1.2.0");
+    CHECK (Version::parse ("1.2.3-rc.1")->preRelease == "rc.1");
+    CHECK_FALSE (Version::parse ("1"));
+    CHECK_FALSE (Version::parse ("one.two"));
+    CHECK_FALSE (Version::parse ("1.2.3 extra"));
+    CHECK (*Version::parse ("1.2.3-rc.1") < *Version::parse ("1.2.3"));
+    CHECK (Version::parse ("1.10.0")->compare (*Version::parse ("1.9.9")) == 1);
+
+    const auto current = *Version::parse ("1.0.0");
+    auto r = control::evaluateUpdateManifest (R"({"version":"1.1.0","url":"https://example.org/setup.exe","sha256":"ab","notes":"New"})", current);
+    CHECK (r.kind == control::UpdateCheckResult::Kind::updateAvailable);
+    CHECK (r.info.notes == "New");
+    r = control::evaluateUpdateManifest (R"({"version":"1.0.0","url":"https://example.org/setup.exe"})", current);
+    CHECK (r.kind == control::UpdateCheckResult::Kind::upToDate);
+    r = control::evaluateUpdateManifest (R"({"version":"2.0.0","url":"http://example.org/setup.exe"})", current);
+    CHECK (r.kind == control::UpdateCheckResult::Kind::error);   // not HTTPS
+    r = control::evaluateUpdateManifest ("not json", current);
+    CHECK (r.kind == control::UpdateCheckResult::Kind::error);
+    CHECK_FALSE (control::isSafeHttpsUrl ("https://user:pass@example.org/x"));
+    CHECK_FALSE (control::isSafeHttpsUrl ("https://example.org/a b"));
+    CHECK (control::isSafeHttpsUrl ("https://example.org/a"));
 }

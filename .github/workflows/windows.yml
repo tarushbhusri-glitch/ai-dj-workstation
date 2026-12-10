@@ -104,12 +104,57 @@ jobs:
           Copy-Item build/windows/src/tools/Release/aidj_automix.exe dist/
           Copy-Item tests/fixtures/sine_440hz_1s.mp3 dist/
           Copy-Item README.md dist/
+          Copy-Item docs/USER_GUIDE.md dist/
           Copy-Item docs/DEPENDENCY_LICENCES.md dist/
+          Copy-Item installer/LICENSE.txt dist/
+          cmake -DDEPS=build/windows/_deps -DSOURCE=. -DOUT=dist/THIRD_PARTY_NOTICES.txt -P cmake/ThirdPartyNotices.cmake
+          if ($LASTEXITCODE -ne 0) { throw "Could not write the third-party notices" }
+
+      - name: Build the installer (Inno Setup)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "Could not install Inno Setup" }
+          }
+          $version = (Select-String -Path CMakeLists.txt -Pattern '^\s+VERSION (\d+\.\d+\.\d+)$').Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$version" "/DSourceDir=..\dist" installer\AiDjWorkstation.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          Get-ChildItem installer-output
+
+      - name: Installer test (silent install, run the installed app, silent uninstall)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem installer-output/*.exe | Select-Object -First 1
+          $dir = "$env:RUNNER_TEMP\AiDjInstallTest"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER', "/DIR=$dir", '/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode)" }
+          foreach ($f in 'AiDjWorkstation.exe', 'tools\aidj_automix.exe', 'THIRD_PARTY_NOTICES.txt', 'USER_GUIDE.md', 'unins000.exe') {
+            if (-not (Test-Path "$dir\$f")) { throw "Installed file missing: $f" }
+          }
+          $app = Start-Process -FilePath "$dir\AiDjWorkstation.exe" -ArgumentList '--smoke-test', "$env:RUNNER_TEMP\installed-smoke.txt" -PassThru
+          if (-not $app.WaitForExit(120000)) { $app.Kill(); throw "Installed app did not exit within 120 s" }
+          Get-Content "$env:RUNNER_TEMP\installed-smoke.txt"
+          if ($app.ExitCode -ne 0) { throw "Installed app smoke test failed" }
+          $u = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          Start-Sleep -Seconds 3
+          if (Test-Path "$dir\AiDjWorkstation.exe") { throw "Uninstall left the program behind" }
+          Write-Host "Installer test passed"
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: dist/
+
+      - name: Upload installer
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: AiDjWorkstation-setup
+          path: installer-output/
 
       - name: Upload UI screenshots
         if: always()

@@ -1,0 +1,21 @@
+AI DJ Workstation - licence notice
+==================================
+
+Copyright (c) 2026 the AI DJ Workstation project owner.
+
+The licence under which AI DJ Workstation itself is offered has not been chosen yet
+(see LICENSING.md in the source repository). Until it is, this build is a pre-release for
+private testing by the project owner and people they invite. Do not redistribute it.
+
+This software contains third-party components, each under its own licence:
+
+  * JUCE 9 (https://juce.com) - used under the GNU Affero General Public License v3.
+    Anyone who receives this program may request its complete corresponding source code.
+    A closed-source release requires a commercial JUCE licence instead.
+  * Signalsmith Stretch and Signalsmith Linear - MIT licence.
+  * SQLite - public domain.
+  * FLAC, Ogg, Vorbis, Opus (bundled with JUCE) - BSD-style licences.
+
+The full notices are in THIRD_PARTY_NOTICES.txt, installed next to the program.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.

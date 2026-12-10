@@ -3,6 +3,9 @@
 #include "MidiController.h"
 
 #include "aidj/control/MusicServices.h"
+#include "aidj/control/UpdateCheck.h"
+
+#include <thread>
 
 namespace aidj::app
 {
@@ -307,6 +310,82 @@ void ServicesPanel::paint (juce::Graphics& g)
 void ServicesPanel::resized()
 {
     help.setBounds (getLocalBounds().removeFromTop (28));
+}
+
+//==============================================================================
+UpdatesPanel::UpdatesPanel (AppServices& s) : services (s)
+{
+    feedUrl = utf8 (services.db().setting ("update.feedUrl", AIDJ_UPDATE_FEED_URL));
+    styleValue (info, Fonts::small(), Colours::textMuted, juce::Justification::topLeft);
+    const bool configured = control::isSafeHttpsUrl (feedUrl.toStdString());
+    info.setText (juce::String ("You have version ") + JUCE_APPLICATION_VERSION_STRING + ". "
+                      + (configured ? "The app only checks when you press the button; it never downloads or installs anything by "
+                                      "itself."
+                                    : "This build has no update feed, so it never contacts the internet. Get new versions from "
+                                      "where you downloaded this one."),
+                  juce::dontSendNotification);
+    styleValue (result, Fonts::small(), Colours::accent);
+    checkButton.setEnabled (configured);
+    checkButton.onClick = [this] { check(); };
+    openButton.setVisible (false);
+    openButton.onClick = [this] {
+        if (control::isSafeHttpsUrl (downloadUrl.toStdString()))
+            juce::URL (downloadUrl).launchInDefaultBrowser();
+    };
+    for (auto* c : { (juce::Component*) &info, (juce::Component*) &result, (juce::Component*) &checkButton, (juce::Component*) &openButton })
+        addAndMakeVisible (c);
+}
+
+UpdatesPanel::~UpdatesPanel() = default;
+
+void UpdatesPanel::check()
+{
+    checkButton.setEnabled (false);
+    result.setText ("Checking...", juce::dontSendNotification);
+    const auto url = feedUrl;
+    std::thread ([url, weak = std::weak_ptr<bool> (alive), this] {
+        juce::String body;
+        int status = 0;
+        if (auto stream = juce::URL (url).createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
+                                                                 .withConnectionTimeoutMs (8000)
+                                                                 .withStatusCode (&status)
+                                                                 .withNumRedirectsToFollow (3)))
+            body = stream->readString();
+        juce::MessageManager::callAsync ([weak, this, body, status] {
+            if (weak.expired())
+                return;
+            checkButton.setEnabled (true);
+            if (body.isEmpty() || status >= 400)
+            {
+                result.setText ("Could not reach the update server" + (status > 0 ? " (HTTP " + juce::String (status) + ")" : juce::String()),
+                                juce::dontSendNotification);
+                result.setColour (juce::Label::textColourId, Colours::warning);
+                return;
+            }
+            const auto current = core::Version::parse (JUCE_APPLICATION_VERSION_STRING).value_or (core::Version {});
+            const auto r = control::evaluateUpdateManifest (body.toStdString(), current);
+            result.setText (utf8 (r.message) + (r.info.notes.empty() || r.kind != control::UpdateCheckResult::Kind::updateAvailable
+                                                    ? juce::String()
+                                                    : ": " + utf8 (r.info.notes)),
+                            juce::dontSendNotification);
+            result.setColour (juce::Label::textColourId,
+                              r.kind == control::UpdateCheckResult::Kind::error ? Colours::warning : Colours::accent);
+            downloadUrl = utf8 (r.info.url);
+            openButton.setVisible (r.kind == control::UpdateCheckResult::Kind::updateAvailable);
+        });
+    }).detach();
+}
+
+void UpdatesPanel::resized()
+{
+    auto area = getLocalBounds();
+    info.setBounds (area.removeFromTop (34));
+    auto row = area.removeFromTop (Spacing::controlHeight);
+    checkButton.setBounds (row.removeFromLeft (170));
+    row.removeFromLeft (Spacing::gap);
+    openButton.setBounds (row.removeFromLeft (180));
+    area.removeFromTop (6);
+    result.setBounds (area.removeFromTop (22));
 }
 
 } // namespace aidj::app

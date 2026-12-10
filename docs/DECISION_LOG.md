@@ -149,3 +149,32 @@ is already running is an engine script and finishes even if the AI is switched o
 Spec 12.2 says not to expose complicated controls by default. Beginner hides hot cues, loops, beat
 jump, grid editing, key shift and nudge; Settings > Interface switches to Professional. The engine
 and data are the same in both.
+
+**D-030 (2026-12-10) - Transparent preference model instead of a trained recommender.**
+Feedback is sparse (tens of signals) and must be explainable. A recency-weighted, bounded bias
+per track / artist / genre / technique learns from the first click, can be shown in words and
+deleted, and never filters music out. A learned model can replace it once there is enough data.
+
+**D-031 (2026-12-10) - The set planner reuses the live selector.**
+Planning ahead and choosing live use one scoring function, so a planned set and an improvised one
+follow the same rules (energy arc, exclusions, familiar-first). Autopilot plays a plan as a queue
+and falls back to choosing by itself, so an edited or short plan never stops the music.
+
+**D-032 (2026-12-10) - No vendor MIDI presets; learn only.**
+Shipping mappings for named controllers would claim support we cannot test on the hardware.
+MIDI learn works with any class-compliant controller; mappings are plain text in the settings.
+
+**D-033 (2026-12-10) - Streaming services are shown as not available.**
+Spec Rule 8 forbids fabricated integrations. None of the services has an agreement with this
+app, so the Settings page lists them as not available, explains why, and the app never asks
+for their passwords. A Windows Credential Manager store is ready for a permitted integration.
+
+**D-034 (2026-12-10) - Inno Setup installer, manual update check.**
+Inno Setup is free for commercial use, builds in CI and supports per-user installs without admin
+rights. Updates are announced, not applied: the app reads an HTTPS manifest only when asked and
+opens the download page, so a compromised server cannot push code to users.
+
+**D-035 (2026-12-10) - Version 1.0.0, distribution gated on licensing.**
+All milestones of the master spec are implemented; the version is 1.0.0. Public distribution
+waits for the owner's JUCE licence decision (AGPLv3 or commercial), so the installer's licence
+page says "pre-release for private testing" until then.

@@ -43,6 +43,11 @@ public:
         midiPanel = std::make_unique<MidiPanel> (services);
         midiPanel->onMessage = [this] (const juce::String& m) { if (page.onMessage) page.onMessage (m); };
         servicesPanel = std::make_unique<ServicesPanel> (services);
+        updatesPanel = std::make_unique<UpdatesPanel> (services);
+        addAndMakeVisible (*updatesPanel);
+        styleValue (updatesHeading, Fonts::title());
+        updatesHeading.setText ("Updates", juce::dontSendNotification);
+        addAndMakeVisible (updatesHeading);
         addAndMakeVisible (*weights);
         addAndMakeVisible (*midiPanel);
         addAndMakeVisible (*servicesPanel);
@@ -98,8 +103,8 @@ public:
         addAndMakeVisible (openData);
 
         styleValue (privacyInfo, Fonts::small(), Colours::textMuted);
-        privacyInfo.setText ("Everything stays on this PC. The app makes no network connections and sends no "
-                             "diagnostics. Your audio files are only ever read, never modified.",
+        privacyInfo.setText ("Everything stays on this PC. The app sends no diagnostics and makes no network connections, "
+                             "except an update check when you press Check for updates. Your audio files are only ever read.",
                              juce::dontSendNotification);
         addAndMakeVisible (privacyInfo);
         deleteHistory.setColour (juce::TextButton::buttonColourId, Colours::error.withAlpha (0.3f));
@@ -205,11 +210,14 @@ public:
         privacyInfo.setBounds (area.removeFromTop (36));
         deleteHistory.setBounds (area.removeFromTop (Spacing::controlHeight).withWidth (300));
         area.removeFromTop (24);
+        updatesHeading.setBounds (area.removeFromTop (30));
+        updatesPanel->setBounds (area.removeFromTop (UpdatesPanel::kHeight).withWidth (std::min (area.getWidth(), 900)));
+        area.removeFromTop (24);
         aboutHeading.setBounds (area.removeFromTop (30));
         about.setBounds (area.removeFromTop (60));
     }
 
-    static constexpr int kHeight = 1080 + 54 + AiWeightsPanel::kHeight + 54 + MidiPanel::kHeight + 54 + ServicesPanel::kHeight;
+    static constexpr int kHeight = 1080 + 54 + AiWeightsPanel::kHeight + 54 + MidiPanel::kHeight + 54 + ServicesPanel::kHeight + 54 + UpdatesPanel::kHeight;
 
 private:
     SettingsPage& page;
@@ -227,6 +235,8 @@ private:
     std::unique_ptr<AiWeightsPanel> weights;
     std::unique_ptr<MidiPanel> midiPanel;
     std::unique_ptr<ServicesPanel> servicesPanel;
+    std::unique_ptr<UpdatesPanel> updatesPanel;
+    juce::Label updatesHeading;
 };
 
 SettingsPage::SettingsPage (AppServices& s) : services (s)
