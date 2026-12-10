@@ -18,6 +18,7 @@ struct AppPaths
 
     [[nodiscard]] juce::File databaseFile() const { return dataDir.getChildFile ("library.db"); }
     [[nodiscard]] juce::File artworkDir() const { return cacheDir.getChildFile ("artwork"); }
+    [[nodiscard]] juce::File streamCacheDir() const { return cacheDir.getChildFile ("streams"); }
     [[nodiscard]] juce::File logFile() const { return dataDir.getChildFile ("aidj.log"); }
 
     /** Standard per-user locations; creates the folders. */

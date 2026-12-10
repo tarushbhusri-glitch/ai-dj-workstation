@@ -24,13 +24,15 @@ constexpr const char* kTrackColumns = R"SQL(
   COALESCE(a.energy, 0),
   COALESCE(c.genre, NULLIF(a.genre, ''), ''),
   COALESCE(c.mood, NULLIF(a.mood, ''), ''),
-  COALESCE(a.vocal_ratio, 0)
+  COALESCE(a.vocal_ratio, 0),
+  COALESCE(o.provider, '')
 )SQL";
 
 constexpr const char* kTrackJoins = R"SQL(
   FROM track t
   LEFT JOIN track_analysis a ON a.track_id = t.id
   LEFT JOIN analysis_correction c ON c.track_id = t.id
+  LEFT JOIN online_source o ON o.track_id = t.id
 )SQL";
 
 std::string lower (std::string s)
@@ -242,6 +244,7 @@ TrackRecord LibraryDatabase::readTrack (Statement& s)
     t.genre = s.getText (c++);
     t.mood = s.getText (c++);
     t.vocalRatio = s.getDouble (c++);
+    t.onlineProvider = s.getText (c++);
     return t;
 }
 
@@ -1055,6 +1058,92 @@ void LibraryDatabase::deleteSession (std::int64_t sessionId)
         s.run();
     }
     tx.commit();
+}
+
+//== Online music ================================================================
+void LibraryDatabase::setOnlineSource (std::int64_t trackId, const OnlineSource& src)
+{
+    auto s = db->prepare ("INSERT INTO online_source (track_id, provider, remote_id, permalink, artwork_url, added_at) "
+                          "VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(track_id) DO UPDATE SET provider = ?2, remote_id = ?3, "
+                          "permalink = ?4, artwork_url = ?5");
+    s.bind (1, trackId).bind (2, src.provider).bind (3, src.remoteId).bind (4, src.permalink).bind (5, src.artworkUrl)
+        .bind (6, utcNowIso());
+    s.step();
+}
+
+std::optional<OnlineSource> LibraryDatabase::onlineSource (std::int64_t trackId)
+{
+    auto s = db->prepare ("SELECT track_id, provider, remote_id, permalink, artwork_url FROM online_source WHERE track_id = ?1");
+    s.bind (1, trackId);
+    if (! s.step())
+        return std::nullopt;
+    return OnlineSource { s.getInt (0), s.getText (1), s.getText (2), s.getText (3), s.getText (4) };
+}
+
+std::int64_t LibraryDatabase::trackForOnline (const std::string& provider, const std::string& remoteId)
+{
+    auto s = db->prepare ("SELECT track_id FROM online_source WHERE provider = ?1 AND remote_id = ?2");
+    s.bind (1, provider).bind (2, remoteId);
+    return s.step() ? s.getInt (0) : 0;
+}
+
+std::vector<OnlineSource> LibraryDatabase::onlineSources()
+{
+    std::vector<OnlineSource> out;
+    auto s = db->prepare ("SELECT track_id, provider, remote_id, permalink, artwork_url FROM online_source ORDER BY track_id");
+    while (s.step())
+        out.push_back ({ s.getInt (0), s.getText (1), s.getText (2), s.getText (3), s.getText (4) });
+    return out;
+}
+
+void LibraryDatabase::setImportItems (std::int64_t playlistId, const std::vector<ImportItem>& items)
+{
+    Database::Transaction tx (*db);
+    {
+        auto del = db->prepare ("DELETE FROM import_item WHERE playlist_id = ?1");
+        del.bind (1, playlistId);
+        del.step();
+    }
+    const auto now = utcNowIso();
+    int position = 0;
+    for (const auto& it : items)
+    {
+        auto s = db->prepare ("INSERT INTO import_item (playlist_id, position, source, title, artist, album, isrc, duration_s, "
+                              "matched_track_id, matched_from, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)");
+        s.bind (1, playlistId).bind (2, static_cast<std::int64_t> (position++)).bind (3, it.source).bind (4, it.title)
+            .bind (5, it.artist).bind (6, it.album).bind (7, it.isrc).bind (8, it.durationSeconds);
+        if (it.matchedTrackId != 0)
+            s.bind (9, it.matchedTrackId);
+        else
+            s.bindNull (9);
+        s.bind (10, it.matchedFrom).bind (11, now);
+        s.step();
+    }
+    tx.commit();
+}
+
+std::vector<ImportItem> LibraryDatabase::importItems (std::int64_t playlistId)
+{
+    std::vector<ImportItem> out;
+    auto s = db->prepare ("SELECT id, playlist_id, source, title, artist, album, isrc, duration_s, COALESCE(matched_track_id, 0), "
+                          "matched_from FROM import_item WHERE playlist_id = ?1 ORDER BY position");
+    s.bind (1, playlistId);
+    while (s.step())
+    {
+        ImportItem it;
+        it.id = s.getInt (0);
+        it.playlistId = s.getInt (1);
+        it.source = s.getText (2);
+        it.title = s.getText (3);
+        it.artist = s.getText (4);
+        it.album = s.getText (5);
+        it.isrc = s.getText (6);
+        it.durationSeconds = s.getDouble (7);
+        it.matchedTrackId = s.getInt (8);
+        it.matchedFrom = s.getText (9);
+        out.push_back (std::move (it));
+    }
+    return out;
 }
 
 void LibraryDatabase::deleteFeedback()

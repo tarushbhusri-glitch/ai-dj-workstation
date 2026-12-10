@@ -8,6 +8,7 @@ add_library(aidj_core STATIC
     src/MusicProfile.cpp
     src/MixerMath.cpp
     src/TagReader.cpp
+    src/Sha256.cpp
     src/SupportedFormats.cpp
     src/TimeFormat.cpp
     src/Version.cpp)

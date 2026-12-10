@@ -60,6 +60,7 @@ struct TrackRecord
     std::string genre;              // predicted / corrected genre, falls back to the tag
     std::string mood;
     double vocalRatio = 0.0;
+    std::string onlineProvider;     // "" for the user's own files, else "audius" / "soundcloud" (joined)
 
     /** Display title: tag title, else file name. */
     [[nodiscard]] std::string displayTitle() const;
@@ -162,6 +163,28 @@ struct TransitionRecord
     bool userOverride = false;
     std::optional<int> rating;      // user's thumbs: 1 good, -1 bad
     std::string createdAt;
+};
+
+/** Where a streamed track came from (its audio lives in the stream cache). */
+struct OnlineSource
+{
+    std::int64_t trackId = 0;
+    std::string provider;           // "audius", "soundcloud"
+    std::string remoteId;
+    std::string permalink;          // page on the service
+    std::string artworkUrl;
+};
+
+/** One song of an imported playlist (Spotify), matched to a playable track or not. */
+struct ImportItem
+{
+    std::int64_t id = 0;
+    std::int64_t playlistId = 0;
+    std::string source = "spotify";
+    std::string title, artist, album, isrc;
+    double durationSeconds = 0.0;
+    std::int64_t matchedTrackId = 0;   // 0 = no playable copy found
+    std::string matchedFrom;           // "library", "audius", "soundcloud" or ""
 };
 
 struct FeedbackRecord
@@ -267,6 +290,16 @@ public:
     std::int64_t addFeedback (const std::string& kind, const std::string& targetType, std::int64_t targetId,
                               const std::string& value = {});
     [[nodiscard]] std::vector<FeedbackRecord> feedback (int limit = 1000);
+
+    //== Online music (streamed tracks and playlist imports) ======================
+    void setOnlineSource (std::int64_t trackId, const OnlineSource& source);
+    [[nodiscard]] std::optional<OnlineSource> onlineSource (std::int64_t trackId);
+    /** Track id of a streamed track already in the library, 0 if none. */
+    [[nodiscard]] std::int64_t trackForOnline (const std::string& provider, const std::string& remoteId);
+    [[nodiscard]] std::vector<OnlineSource> onlineSources();
+    /** Replaces the song list of an imported playlist (matched and unmatched, in order). */
+    void setImportItems (std::int64_t playlistId, const std::vector<ImportItem>& items);
+    [[nodiscard]] std::vector<ImportItem> importItems (std::int64_t playlistId);
 
     //== Data deletion (spec Part 15 "user-accessible data deletion") =============
     /** Removes listening history, sessions, transitions and feedback; keeps the library. */

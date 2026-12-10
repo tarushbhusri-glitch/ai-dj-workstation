@@ -61,7 +61,8 @@ endif()
 # --- Control layer tests: scanner, deck controller -------------------------------
 add_executable(aidj_control_tests
     audio/TestSignals.cpp
-    control/ControlTests.cpp)
+    control/ControlTests.cpp
+    control/OnlineMusicTests.cpp)
 target_link_libraries(aidj_control_tests PRIVATE aidj::control Catch2::Catch2WithMain)
 target_compile_definitions(aidj_control_tests PRIVATE AIDJ_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 aidj_set_warnings(aidj_control_tests)

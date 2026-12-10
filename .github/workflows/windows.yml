@@ -81,6 +81,21 @@ jobs:
           Get-Content smoke-report.txt
           if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
 
+      - name: Live online music check (real Audius search, stream, decode and deck load; informational)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          & build/windows/tests/Release/aidj_control_tests.exe "[.live]"
+          $liveTests = $LASTEXITCODE
+          $env:AIDJ_SMOKE_ONLINE = "1"
+          $exe = "build/windows/src/app/AiDjWorkstation_artefacts/Release/AiDjWorkstation.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test', 'online-report.txt', '--screenshots', 'screenshots-online' -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "App did not exit within 240 s" }
+          Get-Content online-report.txt
+          if (Test-Path screenshots-online/online-live.png) { Copy-Item screenshots-online/online-live.png screenshots/ }
+          if ($liveTests -ne 0) { throw "Live Audius tests failed" }
+          if (-not (Select-String -Path online-report.txt -Pattern 'online=PASS' -Quiet)) { throw "Live Audius stream into the app failed" }
+
       - name: Autopilot demo set (AI DJ mixes 4 synthetic tracks offline; must stay on the beat)
         shell: pwsh
         run: |

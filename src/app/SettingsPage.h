@@ -19,6 +19,8 @@ public:
     void paint (juce::Graphics& g) override;
     void resized() override;
     void visibilityChanged() override;
+    /** Scrolls to the "Music sources" section (Online Music's set-up button). */
+    void showMusicSources();
 
 private:
     class Content;

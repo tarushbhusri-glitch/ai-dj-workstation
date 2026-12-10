@@ -43,6 +43,7 @@ public:
         midiPanel = std::make_unique<MidiPanel> (services);
         midiPanel->onMessage = [this] (const juce::String& m) { if (page.onMessage) page.onMessage (m); };
         servicesPanel = std::make_unique<ServicesPanel> (services);
+        servicesPanel->onMessage = [this] (const juce::String& m) { if (page.onMessage) page.onMessage (m); };
         updatesPanel = std::make_unique<UpdatesPanel> (services);
         addAndMakeVisible (*updatesPanel);
         styleValue (updatesHeading, Fonts::title());
@@ -103,8 +104,9 @@ public:
         addAndMakeVisible (openData);
 
         styleValue (privacyInfo, Fonts::small(), Colours::textMuted);
-        privacyInfo.setText ("Everything stays on this PC. The app sends no diagnostics and makes no network connections, "
-                             "except an update check when you press Check for updates. Your audio files are only ever read.",
+        privacyInfo.setText ("Your library, history and AI learning stay on this PC; the app sends no diagnostics. It only goes "
+                             "online for the music sources above (searches, streams, Spotify song lists) and when you press "
+                             "Check for updates. Your own audio files are only ever read.",
                              juce::dontSendNotification);
         addAndMakeVisible (privacyInfo);
         deleteHistory.setColour (juce::TextButton::buttonColourId, Colours::error.withAlpha (0.3f));
@@ -237,6 +239,9 @@ private:
     std::unique_ptr<ServicesPanel> servicesPanel;
     std::unique_ptr<UpdatesPanel> updatesPanel;
     juce::Label updatesHeading;
+
+public:
+    [[nodiscard]] int servicesTop() const { return servicesHeading.getY(); }
 };
 
 SettingsPage::SettingsPage (AppServices& s) : services (s)
@@ -263,6 +268,12 @@ void SettingsPage::visibilityChanged()
 }
 
 void SettingsPage::paint (juce::Graphics& g) { g.fillAll (Colours::background); }
+
+void SettingsPage::showMusicSources()
+{
+    content->refresh();
+    viewport.setViewPosition (0, std::max (0, content->servicesTop() - 8));
+}
 
 void SettingsPage::resized()
 {

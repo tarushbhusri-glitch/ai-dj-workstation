@@ -10,6 +10,7 @@
 
 #include "MainComponent.h"
 #include "MidiController.h"
+#include "OnlineServices.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -143,8 +144,8 @@ private:
                     notes << "import/load failed; ";
             }
             // Visit every page once so each one is constructed, laid out and painted.
-            for (auto p : { MainComponent::Page::library, MainComponent::Page::settings, MainComponent::Page::home,
-                            MainComponent::Page::decks })
+            for (auto p : { MainComponent::Page::library, MainComponent::Page::online, MainComponent::Page::settings,
+                            MainComponent::Page::home, MainComponent::Page::decks })
                 main.showPage (p);
 
             waitForLoad (report, audioFile, ok, notes, 0);
@@ -197,6 +198,8 @@ private:
             return;
         }
         svc.deck (0).pause();
+        // The smoke test must not depend on the internet: no online songs for this Autopilot run.
+        svc.online().setAiCrateEnabled (false);
         main.showPage (MainComponent::Page::studio);
         const auto error = main.studioPage().startSession();
         if (error.isNotEmpty())
@@ -244,6 +247,83 @@ private:
                 }
                 midi.handle ({ control::MidiEvent::Kind::controlChange, 1, 7, 127 });
             }
+            if (juce::SystemStats::getEnvironmentVariable ("AIDJ_SMOKE_ONLINE", {}) == "1")
+            {
+                // Optional live check (CI, non-blocking): stream a real Audius track onto deck B.
+                checkOnline (report, ok, notes, 0, {});
+                return;
+            }
+            writeReport (report, ok, notes);
+        }
+    }
+
+    void checkOnline (const juce::File& report, bool ok, juce::String notes, int attempt, juce::String stage)
+    {
+        auto& m = window->content();
+        auto& svc = m.appServices();
+        if (attempt == 0)
+        {
+            m.showPage (MainComponent::Page::online);
+            svc.online().popular ("audius", "House", [this, report, ok, notes] (std::vector<control::OnlineTrack> tracks, juce::String error) {
+                const control::OnlineTrack* pick = nullptr;
+                for (const auto& t : tracks)
+                    if (t.streamable && t.durationSeconds > 60 && t.durationSeconds < 420)
+                    {
+                        pick = &t;
+                        break;
+                    }
+                if (pick == nullptr)
+                {
+                    writeReport (report, ok, notes + "online: no Audius track (" + error + "); online=FAIL; ");
+                    return;
+                }
+                window->content().onlinePage().searchFor (juce::String::fromUTF8 (pick->title.c_str()));
+                window->content().appServices().online().add (*pick, [this, report, ok, notes] (std::int64_t id, juce::String err) {
+                    if (id == 0)
+                    {
+                        writeReport (report, ok, notes + "online: stream failed (" + err + "); online=FAIL; ");
+                        return;
+                    }
+                    window->content().loadToDeck (id, 1);
+                    checkOnline (report, ok, notes, 1, juce::String (id));
+                });
+            });
+            return;
+        }
+        if (! svc.engine().snapshot (1).loaded && attempt < 600)
+        {
+            juce::Timer::callAfterDelay (100, [=, this] { checkOnline (report, ok, notes, attempt + 1, stage); });
+            return;
+        }
+        juce::String n = notes;
+        if (svc.engine().snapshot (1).loaded)
+        {
+            n << "online: Audius track " << stage << " streamed and loaded on deck B; online=PASS; ";
+            if (auto t = svc.db().track (stage.getLargeIntValue()))
+                n << "format=" << juce::String::fromUTF8 (t->format.c_str()) << "; ";
+        }
+        else
+            n << "online: deck B did not load the streamed track; online=FAIL; ";
+        if (screenshotDir != juce::File())
+        {
+            m.showPage (MainComponent::Page::online);
+            const auto image = m.createComponentSnapshot (m.getLocalBounds(), true, 1.0f);
+            juce::PNGImageFormat png;
+            juce::FileOutputStream out (screenshotDir.getChildFile ("online-live.png"));
+            if (out.openedOk())
+            {
+                out.setPosition (0);
+                out.truncate();
+                png.writeImageToStream (image, out);
+            }
+        }
+        writeReport (report, ok, n);
+    }
+
+    void writeReport (const juce::File& report, bool ok, const juce::String& notes)
+    {
+        {
+            auto& m = window->content();
             if (screenshotDir != juce::File())
                 saveScreenshots (m);
             juce::String text;
@@ -266,7 +346,7 @@ private:
             { MainComponent::Page::home, "home" },         { MainComponent::Page::library, "library" },
             { MainComponent::Page::decks, "decks" },       { MainComponent::Page::studio, "studio" },
             { MainComponent::Page::settings, "settings" }, { MainComponent::Page::playlists, "sets" },
-            { MainComponent::Page::history, "history" }
+            { MainComponent::Page::history, "history" },   { MainComponent::Page::online, "online" }
         };
         for (const auto& [page, name] : pages)
         {
@@ -274,6 +354,20 @@ private:
             const auto image = m.createComponentSnapshot (m.getLocalBounds(), true, 1.0f);
             juce::PNGImageFormat png;
             juce::FileOutputStream out (screenshotDir.getChildFile (juce::String (name) + ".png"));
+            if (out.openedOk())
+            {
+                out.setPosition (0);
+                out.truncate();
+                png.writeImageToStream (image, out);
+            }
+        }
+        // The music sources section of Settings (scrolled into view).
+        m.showPage (MainComponent::Page::settings);
+        m.settingsPage().showMusicSources();
+        {
+            const auto image = m.createComponentSnapshot (m.getLocalBounds(), true, 1.0f);
+            juce::PNGImageFormat png;
+            juce::FileOutputStream out (screenshotDir.getChildFile ("settings-sources.png"));
             if (out.openedOk())
             {
                 out.setPosition (0);

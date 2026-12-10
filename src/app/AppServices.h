@@ -25,6 +25,7 @@ namespace aidj::app
 {
 
 class MidiController;
+class OnlineServices;
 
 class AppServices final : private juce::Timer, public juce::ChangeBroadcaster
 {
@@ -45,6 +46,7 @@ public:
     [[nodiscard]] control::DeckController& deck (int index) noexcept { return *decks[static_cast<std::size_t> (index)]; }
     [[nodiscard]] control::AutoDj& autoDj() noexcept { return *autoDjController; }
     [[nodiscard]] MidiController& midi() noexcept { return *midiController; }
+    [[nodiscard]] OnlineServices& online() noexcept { return *onlineServices; }
 
     [[nodiscard]] const juce::String& audioError() const noexcept { return deviceError; }
     [[nodiscard]] juce::String deviceSummary() { return audio::describeCurrentDevice (deviceManager); }
@@ -63,8 +65,10 @@ public:
     /** Starts Autopilot / Co-pilot with `request` (or the last request), optionally limited to a
         playlist (0 = whole library). Returns an error text, empty on success. */
     juce::String startAi (control::DjMode mode, const juce::String& request = {}, std::int64_t playlistId = 0);
+    /** True while Autopilot waits for online songs to be ready (see startAi). */
+    [[nodiscard]] bool waitingForOnlineSongs() const noexcept { return pendingStart.active; }
     /** Manual mode: the AI lets go; the music keeps playing. */
-    void stopAi() { autoDjController->stop (false); }
+    void stopAi() { pendingStart = {}; autoDjController->stop (false); }
     /** Autopilot plays a planned set in order (Set Planner). */
     juce::String playSet (const juce::String& request, std::vector<std::int64_t> trackIds);
     /** Switches mode from anywhere (decks page, studio, shortcuts) without interrupting audio. */
@@ -98,6 +102,17 @@ private:
     std::array<std::unique_ptr<control::DeckController>, kNumDecks> decks;
     std::unique_ptr<control::AutoDj> autoDjController;
     std::unique_ptr<MidiController> midiController;
+    std::unique_ptr<OnlineServices> onlineServices;
+
+    /** Autopilot asked for while the library had nothing that fits yet: started as soon as the
+        AI DJ's online songs are analysed. */
+    struct PendingStart
+    {
+        bool active = false;
+        control::DjMode mode = control::DjMode::autopilot;
+        juce::String request;
+    } pendingStart;
+    void retryPendingStart();
 
     struct ScannerListener;
     std::unique_ptr<ScannerListener> scannerListener;

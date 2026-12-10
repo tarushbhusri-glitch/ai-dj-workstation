@@ -4,6 +4,8 @@
 
 #include "aidj/brain/SessionRequest.h"
 #include "aidj/control/MidiMapping.h"
+#include "aidj/control/OnlineMusic.h"
+#include "aidj/control/Spotify.h"
 #include "aidj/control/UpdateCheck.h"
 #include "aidj/core/MusicalKey.h"
 #include "aidj/core/TagReader.h"
@@ -129,4 +131,47 @@ TEST_CASE ("key names from tags never crash", "[robustness]")
     for (int i = 0; i < 3000; ++i)
         (void) core::parseKey (randomText (rng, 12, "ABCDEFGabcdefg#b0123456789mM minorjaor "));
     SUCCEED();
+}
+
+TEST_CASE ("online music parsers survive garbage (stream playlists, MPEG-TS, service answers)", "[robustness]")
+{
+    std::mt19937 rng (2026);
+    const std::string audiusSample = R"J({"data":[{"id":"Ab1","title":"T (x)","user":{"name":"A"},"duration":200,"bpm":124}]})J";
+    const std::string spotifySample = R"J({"items":[{"item":{"type":"track","name":"N","artists":[{"name":"A"}],"duration_ms":1}}],"next":null})J";
+    const std::string hlsSample = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:10,\ns1.m4s\n#EXT-X-STREAM-INF:B=1\nv.m3u8\n";
+    std::string ts;
+    for (int i = 0; i < 20; ++i)
+    {
+        std::string p (188, static_cast<char> (i));
+        p[0] = 0x47;
+        p[1] = static_cast<char> (0x41);
+        p[3] = static_cast<char> (0x30 + (i % 3) * 0x10);
+        ts += p;
+    }
+    for (int i = 0; i < 1500; ++i)
+    {
+        std::string error, next;
+        (void) control::AudiusProvider::parseTracks (mutate (rng, audiusSample), error);
+        (void) control::SoundCloudProvider::parseTracks (mutate (rng, audiusSample), error);
+        (void) control::SoundCloudProvider::chooseStream (mutate (rng, audiusSample));
+        (void) control::SpotifyClient::parseTrackPage (mutate (rng, spotifySample), next);
+        (void) control::SpotifyClient::parsePlaylistPage (mutate (rng, spotifySample), next);
+        const auto pl = control::parseHlsPlaylist (mutate (rng, hlsSample), "https://cdn.example/a/b.m3u8");
+        for (const auto& seg : pl.segments)
+            CHECK (seg.size() < 100000);
+        const auto adts = control::transportStreamToAdts (mutate (rng, ts));
+        CHECK (adts.size() <= ts.size() + 64);
+        (void) control::transportStreamToAdts (randomText (rng, 2000));
+        (void) control::parseQuery (randomText (rng, 200));
+        (void) control::parseOAuthCallback ("GET /callback?" + randomText (rng, 200) + " HTTP/1.1");
+        (void) control::resolveUrl ("https://x/" + randomText (rng, 30), randomText (rng, 30));
+        (void) control::normaliseForMatch (randomText (rng, 120));
+        control::SpotifyTrack want;
+        want.title = randomText (rng, 40);
+        want.artists = { randomText (rng, 20) };
+        const auto score = control::matchScore (want, { randomText (rng, 40), randomText (rng, 20), {}, 100.0 });
+        CHECK (score >= 0.0);
+        CHECK (score <= 1.0);
+        CHECK_FALSE (control::isSafeRemoteId ("../" + randomText (rng, 10)));
+    }
 }

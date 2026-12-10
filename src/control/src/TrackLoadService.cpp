@@ -1,5 +1,7 @@
 #include "aidj/control/TrackLoadService.h"
 
+#include "aidj/control/StreamCache.h"
+
 namespace aidj::control
 {
 
@@ -37,6 +39,8 @@ audio::DecodeResult TrackLoadService::decodeNow (const juce::File& file)
 {
     if (auto hit = cached (file))
         return { hit, {} };
+    if (auto missing = ensureFileAvailable (file); ! missing.empty())
+        return { nullptr, juce::String ("Could not stream the track again: ") + juce::String::fromUTF8 (missing.c_str()) };
     audio::TrackLoader loader;
     auto result = audio::decodeFile (loader, file);
     if (result.ok())
@@ -57,8 +61,15 @@ void TrackLoadService::decodeAsync (const juce::File& file, Callback callback)
     {
         if (! alive->load())
             return;
+        audio::DecodeResult result;
+        if (auto missing = ensureFileAvailable (file); ! missing.empty())
+        {
+            result.error = juce::String ("Could not stream the track again: ") + juce::String::fromUTF8 (missing.c_str());
+            juce::MessageManager::callAsync ([result, callback, alive] { if (alive->load()) callback (result); });
+            return;
+        }
         audio::TrackLoader loader;
-        auto result = audio::decodeFile (loader, file);
+        result = audio::decodeFile (loader, file);
         if (result.ok() && alive->load())
             remember (result.track);
         juce::MessageManager::callAsync ([result, callback, alive] { if (alive->load()) callback (result); });

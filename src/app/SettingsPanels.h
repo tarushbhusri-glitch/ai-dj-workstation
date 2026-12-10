@@ -62,19 +62,32 @@ private:
         rescanButton { "Rescan devices" };
 };
 
-/** Music services (spec Part 11 / Rule 8): listed honestly as not available until there is a
-    permitted, official integration; nothing here pretends to connect. */
-class ServicesPanel final : public juce::Component
+/** Music sources (spec Part 11 / Rule 8): Audius, SoundCloud keys, Spotify Client ID, the
+    stream cache and the AI DJ's online songs. Only real, working integrations. */
+class ServicesPanel final : public juce::Component, private juce::ChangeListener
 {
 public:
     explicit ServicesPanel (AppServices& services);
+    ~ServicesPanel() override;
     void resized() override;
     void paint (juce::Graphics& g) override;
-    static constexpr int kHeight = 250;
+    void refresh();
+    static constexpr int kHeight = 560;
+    std::function<void (const juce::String&)> onMessage;
 
 private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { refresh(); }
+    void message (const juce::String& m) { if (onMessage) onMessage (m); }
+
     AppServices& services;
-    juce::Label help;
+    juce::Label help, audiusTitle, audiusInfo, scTitle, scInfo, scStatus, spTitle, spInfo, spStatus, cacheTitle, cacheInfo,
+        unavailable;
+    juce::ToggleButton audiusToggle { "Use Audius" }, crateToggle { "Let the AI DJ add songs from Audius that fit the request" };
+    juce::TextEditor scId, scSecret, spId;
+    juce::TextButton scSave { "Save and test" }, scForget { "Remove keys" }, scOpen { "Get keys" }, spSave { "Save" },
+        spOpen { "Open Spotify dashboard" }, clearCache { "Clear cache" };
+    juce::ComboBox cacheLimit;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 };
 
 /** Updates (spec Milestone 7): a manual, opt-in check against an HTTPS manifest. */

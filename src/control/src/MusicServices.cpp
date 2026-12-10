@@ -1,5 +1,8 @@
 #include "aidj/control/MusicServices.h"
 
+#include <map>
+#include <mutex>
+
 #if defined(_WIN32)
  #ifndef NOMINMAX
   #define NOMINMAX
@@ -17,12 +20,16 @@ const std::vector<MusicService>& musicServices()
     static const std::vector<MusicService> services {
         { "local", "Music files on this PC", MusicService::Status::available,
           "MP3, WAV, FLAC, AIFF, OGG and more from folders you choose. Analysis and AI mixing work fully offline." },
-        { "streaming", "Streaming services (Spotify, Apple Music, TIDAL, Beatport, SoundCloud and others)",
-          MusicService::Status::notAvailable,
-          "Not available in this version. Streaming into DJ software needs an official API and an agreement with each "
-          "service; none is in place, so the app does not connect to any of them or ask for your passwords." },
-        { "stores", "Download stores", MusicService::Status::notAvailable,
-          "Buy and download tracks from your store as usual, then add the folder to the library." },
+        { "audius", "Audius", MusicService::Status::available,
+          "Search and stream full tracks that artists made streamable on Audius. No account or key needed." },
+        { "soundcloud", "SoundCloud", MusicService::Status::needsSetup,
+          "Streams tracks SoundCloud's API allows to be played, with your own free API keys from soundcloud.com/you/apps." },
+        { "spotify", "Spotify (playlist import only)", MusicService::Status::needsSetup,
+          "Reads your playlists and Liked Songs with your own Spotify app Client ID, then finds playable copies in your "
+          "files, on Audius or SoundCloud. Spotify audio itself is DRM-protected and is never played or recorded." },
+        { "drm", "Apple Music, TIDAL, Amazon Music, YouTube Music", MusicService::Status::notAvailable,
+          "Their audio is DRM-protected or their terms forbid DJ use, so the app cannot play it. Buy DRM-free copies "
+          "(Beatport, Bandcamp, Juno Download) and add the folder to the library." },
     };
     return services;
 }
@@ -84,13 +91,35 @@ bool CredentialStore::remove (const std::string& service, const std::string& acc
     return CredDeleteW (t.c_str(), CRED_TYPE_GENERIC, 0) != FALSE;
 }
 #else
-bool CredentialStore::available() noexcept { return false; }
-std::string CredentialStore::store (const std::string&, const std::string&, const std::string&)
+// No OS credential vault wired up on this platform (development builds): keep secrets in memory
+// for this run only, never on disk.
+namespace
 {
-    return "secure credential storage is only available on Windows";
+std::mutex memoryLock;
+std::map<std::string, std::string>& memoryVault()
+{
+    static std::map<std::string, std::string> vault;
+    return vault;
 }
-std::string CredentialStore::load (const std::string&, const std::string&) { return {}; }
-bool CredentialStore::remove (const std::string&, const std::string&) { return false; }
+} // namespace
+bool CredentialStore::available() noexcept { return false; }
+std::string CredentialStore::store (const std::string& service, const std::string& account, const std::string& secret)
+{
+    std::lock_guard<std::mutex> g (memoryLock);
+    memoryVault()[service + "/" + account] = secret;
+    return {};
+}
+std::string CredentialStore::load (const std::string& service, const std::string& account)
+{
+    std::lock_guard<std::mutex> g (memoryLock);
+    const auto it = memoryVault().find (service + "/" + account);
+    return it == memoryVault().end() ? std::string() : it->second;
+}
+bool CredentialStore::remove (const std::string& service, const std::string& account)
+{
+    std::lock_guard<std::mutex> g (memoryLock);
+    return memoryVault().erase (service + "/" + account) > 0;
+}
 #endif
 
 } // namespace aidj::control

@@ -19,6 +19,8 @@ target_sources(AiDjWorkstation PRIVATE
     Main.cpp
     MainComponent.cpp
     MidiController.cpp
+    OnlinePage.cpp
+    OnlineServices.cpp
     MixerPanel.cpp
     SetPlannerPage.cpp
     SettingsPage.cpp

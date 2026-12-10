@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.0 (2026-12-10)
+
+Songs without downloading by hand.
+
+* **Online Music page**: search Audius (free, no key) and SoundCloud (your own API keys) and play
+  a song straight on a deck. Songs stream into the app's private cache, join the library with the
+  service's title, artist, genre, BPM and key, and are analysed for beat-matched mixing.
+* **AI DJ online songs**: Autopilot / Co-pilot fetch about 12 Audius songs that fit the request
+  and mix them in; with an empty library Autopilot starts when the first ones are ready.
+* **Spotify import**: Liked Songs and your playlists (official Web API, PKCE sign-in with your
+  own Client ID, metadata only). Songs are matched to your files, Audius or SoundCloud; the rest
+  are listed with Beatport / Bandcamp / Juno links. Saved as a "Spotify: name" playlist.
+* **Stream cache** with a size limit (default 10 GB), least recently played removed first; removed
+  songs stream again automatically when played.
+* SoundCloud HLS streams (fMP4 and MPEG-TS AAC) are assembled for playback through Media
+  Foundation. DRM-protected services stay unavailable, with the reason shown.
+* Keyboard: F3 = Online Music; pages are now F1-F8.
+
 ## 1.0.0 (2026-12-10)
 
 First complete version of every milestone in the master specification (Windows).

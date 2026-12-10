@@ -117,3 +117,21 @@ CREATE INDEX idx_section_track ON track_section(track_id, start_s);
 
 Milestone 0 persists only the audio device choice (`audio-device.xml`, JUCE's format), which will
 migrate into `device_profile`.
+
+## Schema v2 (version 1.1, online music)
+
+```sql
+CREATE TABLE online_source (            -- a library track whose audio is streamed into the cache
+  track_id INTEGER PRIMARY KEY REFERENCES track(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,               -- audius | soundcloud
+  remote_id TEXT NOT NULL, permalink TEXT, artwork_url TEXT, added_at TEXT,
+  UNIQUE (provider, remote_id)
+);
+CREATE TABLE import_item (              -- every song of an imported (Spotify) playlist, in order
+  id INTEGER PRIMARY KEY,
+  playlist_id INTEGER NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL, source TEXT,  title TEXT, artist TEXT, album TEXT, isrc TEXT, duration_s REAL,
+  matched_track_id INTEGER REFERENCES track(id) ON DELETE SET NULL,   -- NULL = no playable copy found
+  matched_from TEXT, created_at TEXT    -- library | audius | soundcloud
+);
+```

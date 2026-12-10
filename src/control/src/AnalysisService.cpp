@@ -2,6 +2,7 @@
 
 #include "aidj/analysis/Analyzer.h"
 #include "aidj/audio/DecodedTrack.h"
+#include "aidj/control/StreamCache.h"
 
 namespace aidj::control
 {
@@ -49,9 +50,13 @@ bool AnalysisService::analyseTrack (data::LibraryDatabase& db, audio::TrackLoade
     if (! track)
         return false;
     const juce::File file (juce::String::fromUTF8 (track->filePath.c_str()));
-    if (! file.existsAsFile())
+    if (const auto restore = ensureFileAvailable (file); ! restore.empty() || ! file.existsAsFile())
     {
-        db.setStatus (trackId, data::TrackStatus::missing);
+        // A streamed track that cannot be fetched right now (offline) is not "missing".
+        if (! isStreamCacheFile (file))
+            db.setStatus (trackId, data::TrackStatus::missing);
+        else
+            db.setAnalysisStatus (trackId, core::AnalysisStatus::failed, restore);
         return false;
     }
     db.setAnalysisStatus (trackId, core::AnalysisStatus::running);

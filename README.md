@@ -4,10 +4,15 @@ An AI-powered DJ workstation for Windows (C++20, JUCE 9, CMake). The long-term g
 understands music: it analyses tracks, plans transitions and mixes autonomously, while a human can
 take over at any time. See [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md).
 
-**Current status: version 1.0.0, Milestones 0-7 complete** (public release waits on the licensing
+**Current status: version 1.1.0, Milestones 0-7 complete plus online music** (public release waits on the licensing
 decisions in [docs/LICENSING.md](docs/LICENSING.md)). User guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 What works today:
 
+* **Online music (no downloading by hand)**: search Audius (free, no key) or SoundCloud (your own
+  API keys) on the Online Music page and play a song straight on a deck; it streams into the app,
+  is analysed and can be mixed by the AI DJ, which also fetches fitting Audius songs by itself.
+  Spotify playlists and Liked Songs are imported as song lists and matched to playable copies
+  (Spotify audio itself is DRM-protected and never used).
 * **Music library**: import folders or files (WAV, AIFF, FLAC, Ogg, Opus, MP3, M4A/AAC), tags,
   playlists, ratings, search, missing-file relinking, duplicate detection. Files are never modified.
 * **Two professional decks**: scrolling and overview waveforms, beat grid, hot cues, loops, beat

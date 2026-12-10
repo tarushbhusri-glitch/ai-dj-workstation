@@ -1,6 +1,6 @@
 #pragma once
 // Application shell (spec 12.2): left navigation, the active page and a status bar.
-// Navigation: Home, Music Library, Playlists and Sets, AI DJ Studio, Professional Decks,
+// Navigation: Home, Music Library, Online Music, Playlists and Sets, AI DJ Studio, Professional Decks,
 // Session History, Settings.
 
 #include "AppServices.h"
@@ -8,6 +8,7 @@
 #include "HistoryPage.h"
 #include "HomePage.h"
 #include "LibraryPage.h"
+#include "OnlinePage.h"
 #include "SetPlannerPage.h"
 #include "SettingsPage.h"
 #include "StudioPage.h"
@@ -22,7 +23,7 @@ class MainComponent final : public juce::Component,
                             private juce::ChangeListener
 {
 public:
-    enum class Page { home, library, playlists, studio, decks, history, settings };
+    enum class Page { home, library, online, playlists, studio, decks, history, settings };
 
     MainComponent (control::AppPaths paths, bool openAudio = true);
     ~MainComponent() override;
@@ -30,6 +31,8 @@ public:
     AppServices& appServices() noexcept { return *services; }
     StudioPage& studioPage() noexcept { return *studio; }
     SetPlannerPage& plannerPage() noexcept { return *planner; }
+    OnlinePage& onlinePage() noexcept { return *onlineMusic; }
+    SettingsPage& settingsPage() noexcept { return *settings; }
     void showPage (Page page);
     [[nodiscard]] Page currentPage() const noexcept { return page; }
 
@@ -73,6 +76,7 @@ private:
     std::unique_ptr<StudioPage> studio;
     std::unique_ptr<HistoryPage> history;
     std::unique_ptr<SetPlannerPage> planner;
+    std::unique_ptr<OnlinePage> onlineMusic;
 
     juce::Label statusLabel, analysisLabel, modeLabel, deviceLabel, cpuLabel;
     juce::uint32 statusTime = 0;

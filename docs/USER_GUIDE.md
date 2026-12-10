@@ -25,6 +25,48 @@ To uninstall, use *Settings > Apps* in Windows. You are asked whether to keep yo
 * Wrong BPM or grid? Load the track on a deck (Professional interface) and use the grid tools;
   your correction is kept and used by the AI.
 
+### Online Music (no downloading by hand)
+
+Open **Online Music** (F3).
+
+* **Audius** works straight away, no account needed. Type an artist, song, genre or mood and press
+  *Search*, or pick a genre and press *Popular*. Double-click a song (or *Play on deck A / B*): it
+  streams into the app, loads on the deck and is analysed so it can be beat-matched and mixed like
+  your own files. *Add to library* / *Add all* make songs available to the AI DJ.
+* **SoundCloud** needs your own free API keys: Settings > Music sources > *Get keys* opens
+  soundcloud.com/you/apps; register an app, paste its Client ID and Client Secret, press *Save and
+  test*. Only tracks SoundCloud allows to be played in full are offered (previews and blocked
+  tracks are shown as "can't stream" with the reason).
+* **AI DJ with online songs**: when you start Autopilot or Co-pilot on the whole library, the AI
+  fetches about 12 Audius songs that fit your request and mixes them in with yours. With an empty
+  library it starts as soon as the first ones are analysed. Switch this off in Settings > Music
+  sources.
+* **Streamed songs** live in the app's own cache (default limit 10 GB, Settings > Music sources).
+  When the cache is full, the least recently played are removed; they stay in the library and
+  stream again the next time they are played (this needs internet).
+
+### Import your Spotify playlists
+
+Spotify audio is DRM-protected and cannot be played in any DJ app, so the app reads only your song
+lists and finds a playable copy of each song.
+
+1. Open the [Spotify developer dashboard](https://developer.spotify.com/dashboard) (Settings >
+   Music sources > *Open Spotify dashboard*) and press *Create app*.
+2. Any name and description; **Redirect URI** `http://127.0.0.1:43821/callback`; tick **Web API**;
+   save. (Spotify currently allows such personal "Development Mode" apps for Premium accounts.)
+3. Copy the app's **Client ID** into Settings > Music sources and press *Save*.
+4. Online Music > *Connect Spotify*: your browser opens Spotify; press *Agree*.
+5. Pick *Liked Songs* or one of your playlists and press *Import selected*.
+
+Each song is matched to your own files first, then Audius, then SoundCloud (if set up); matched
+online songs are streamed in and analysed. The result is saved as the playlist "Spotify: name" in
+Playlists and Sets. Songs with no playable copy are listed with *Beatport*, *Bandcamp* and *Juno*
+buttons to buy a DRM-free download (then add its folder to the library). Spotify only shares the
+songs of playlists you created or collaborate on, not ones you only follow.
+
+Apple Music, TIDAL, Amazon Music and YouTube Music cannot be used: their audio is DRM-protected or
+their terms do not allow DJ apps.
+
 ## 3. Three ways to DJ
 
 | Mode | Who chooses the music | Who mixes |
@@ -99,17 +141,19 @@ and the AI actions mix now, pick another, like, dislike and emergency stop.
 * **Co-pilot level**: suggest only, suggest and prepare the free deck, or mix when you approve.
 * **AI DJ scoring and learning**: how much rhythm, structure, energy, key, vocals and genre count
   when the AI judges two tracks; what it has learned from you; *Forget what the AI learned*.
-* **Music sources**: your files work fully offline. Streaming services are listed as not
-  available: none has an agreement with this app, so it never asks for your passwords.
+* **Music sources**: Audius on/off, the AI DJ's online songs, SoundCloud keys, Spotify Client
+  ID, the stream cache size and *Clear cache*. Keys and the Spotify sign-in are kept in Windows
+  Credential Manager; the app never asks for your passwords.
 * **Updates**: only when this build has an update feed; the app checks only when you press the
   button and never installs anything by itself.
-* **Privacy and data**: everything stays on your PC; delete listening history and feedback.
+* **Privacy and data**: your library, history and learning stay on your PC; the app only goes
+  online for the music sources and update checks. Delete listening history and feedback here.
 
 ## 9. Keyboard shortcuts
 
 | Key | Action |
 |---|---|
-| F1-F7 | Switch pages |
+| F1-F8 | Switch pages (Home, Library, Online Music, Playlists and Sets, Studio, Decks, History, Settings) |
 | Space / Enter | Play / pause deck A / B |
 | Shift+Esc | Emergency stop |
 
@@ -119,6 +163,12 @@ and the AI actions mix now, pick another, like, dislike and emergency stop.
 * **Crackles**: increase the buffer size, close other audio apps, use Windows Audio.
 * **A track is skipped by the AI**: it may be shorter than a minute, still being analysed, or have
   no reliable beat grid. Check it in the Music Library.
+* **An online song will not play**: you may be offline (streamed songs that were removed from the
+  cache need internet), or the artist removed it. Audius / SoundCloud decide which songs can be
+  streamed; the reason is shown next to the song.
+* **Spotify does not connect**: check the Redirect URI is exactly `http://127.0.0.1:43821/callback`,
+  that no other program uses port 43821, and that your Spotify account is allowed for the app
+  (dashboard > User Management).
 * **Moved your music**: missing files are marked in the library. Import the new folder (or rescan
   watched folders): moved files are recognised by their content and keep their analysis, cues and
   playlists.

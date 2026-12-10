@@ -1,5 +1,5 @@
 ; Windows installer for AI DJ Workstation (Inno Setup 6, https://jrsoftware.org/isinfo.php).
-; Built by CI:  ISCC /DAppVersion=1.0.0 /DSourceDir=..\dist installer\AiDjWorkstation.iss
+; Built by CI:  ISCC /DAppVersion=1.1.0 /DSourceDir=..\dist installer\AiDjWorkstation.iss
 ;
 ; - Per-user install by default (no administrator rights needed); "install for all users" is
 ;   offered when the installer is run as administrator.
@@ -8,7 +8,7 @@
 ; - Code signing: ISCC "/Saidjsign=signtool sign ... $f" /DSign ... (see docs/RELEASE.md).
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.1.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist"

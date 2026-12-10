@@ -181,6 +181,30 @@ CREATE TABLE app_setting (
   key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
 )SQL",
+        // ---- v2: online music (Audius / SoundCloud streams cached locally, Spotify imports) --
+        R"SQL(
+CREATE TABLE online_source (
+  track_id INTEGER PRIMARY KEY REFERENCES track(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  remote_id TEXT NOT NULL,
+  permalink TEXT NOT NULL DEFAULT '',
+  artwork_url TEXT NOT NULL DEFAULT '',
+  added_at TEXT NOT NULL,
+  UNIQUE (provider, remote_id)
+);
+CREATE TABLE import_item (
+  id INTEGER PRIMARY KEY,
+  playlist_id INTEGER NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  source TEXT NOT NULL DEFAULT 'spotify',
+  title TEXT NOT NULL DEFAULT '', artist TEXT NOT NULL DEFAULT '', album TEXT NOT NULL DEFAULT '',
+  isrc TEXT NOT NULL DEFAULT '', duration_s REAL NOT NULL DEFAULT 0,
+  matched_track_id INTEGER REFERENCES track(id) ON DELETE SET NULL,
+  matched_from TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_import_item_playlist ON import_item(playlist_id, position);
+)SQL",
     };
     return list;
 }

@@ -1,5 +1,7 @@
 #include "MainComponent.h"
 
+#include "OnlineServices.h"
+
 namespace aidj::app
 {
 
@@ -27,6 +29,10 @@ MainComponent::MainComponent (control::AppPaths paths, bool openAudio)
     planner->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
     planner->onPlayed = [this] { showPage (Page::studio); };
     history = std::make_unique<HistoryPage> (*services);
+    onlineMusic = std::make_unique<OnlinePage> (*services);
+    onlineMusic->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
+    onlineMusic->onLoadRequest = [this] (std::int64_t id, int deck) { loadToDeck (id, deck); };
+    onlineMusic->onOpenSettings = [this] { showPage (Page::settings); settings->showMusicSources(); };
     history->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
     history->onReuseRequest = [this] (const juce::String& request) {
         studio->setRequest (request);
@@ -58,11 +64,12 @@ MainComponent::MainComponent (control::AppPaths paths, bool openAudio)
     applyInterfaceLevel();
 
     for (auto* c : std::initializer_list<juce::Component*> { home.get(), library.get(), decksPage.get(), settings.get(),
-                                                              studio.get(), history.get(), planner.get() })
+                                                              studio.get(), history.get(), planner.get(), onlineMusic.get() })
         addChildComponent (c);
 
     const std::pair<Page, const char*> items[] = { { Page::home, "Home" },
                                                    { Page::library, "Music Library" },
+                                                   { Page::online, "Online Music" },
                                                    { Page::playlists, "Playlists and Sets" },
                                                    { Page::studio, "AI DJ Studio" },
                                                    { Page::decks, "Professional Decks" },
@@ -118,6 +125,7 @@ MainComponent::~MainComponent()
     studio.reset();
     history.reset();
     planner.reset();
+    onlineMusic.reset();
     services.reset();
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
@@ -135,6 +143,7 @@ void MainComponent::showPage (Page p)
     settings->setVisible (p == Page::settings);
     studio->setVisible (p == Page::studio);
     history->setVisible (p == Page::history);
+    onlineMusic->setVisible (p == Page::online);
 }
 
 bool MainComponent::loadToDeck (std::int64_t trackId, int deck)
@@ -249,14 +258,14 @@ void MainComponent::resized()
     statusLabel.setBounds (status);
 
     for (auto* c : std::initializer_list<juce::Component*> { home.get(), library.get(), decksPage.get(), settings.get(),
-                                                              studio.get(), history.get(), planner.get() })
+                                                              studio.get(), history.get(), planner.get(), onlineMusic.get() })
         c->setBounds (area);
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
     const auto code = key.getKeyCode();
-    if (code >= juce::KeyPress::F1Key && code <= juce::KeyPress::F7Key)
+    if (code >= juce::KeyPress::F1Key && code <= juce::KeyPress::F8Key)
     {
         showPage (static_cast<Page> (code - juce::KeyPress::F1Key));
         return true;
@@ -342,6 +351,10 @@ void MainComponent::timerCallback()
         if (analysis.remaining() > 1)
             analysing << "  (" << analysis.remaining() - 1 << " more)";
     }
+    if (analysing.isEmpty())
+        analysing = services->online().activity();
+    if (services->waitingForOnlineSongs())
+        analysing = "AI DJ starts as soon as the first online songs are ready. " + analysing;
     analysisLabel.setText (analysing, juce::dontSendNotification);
     if (statusTime != 0 && juce::Time::getMillisecondCounter() - statusTime > 12000)
     {

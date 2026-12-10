@@ -1,5 +1,7 @@
 #include "aidj/control/DeckController.h"
 
+#include "aidj/control/StreamCache.h"
+
 #include "aidj/core/MixerMath.h"
 
 #include <algorithm>
@@ -44,7 +46,8 @@ void DeckController::loadTrack (std::int64_t trackId, std::function<void (const 
         loadingId = 0;
         if (! r.ok())
         {
-            db.setStatus (trackId, file.existsAsFile() ? data::TrackStatus::unreadable : data::TrackStatus::missing);
+            if (! isStreamCacheFile (file) || file.existsAsFile())
+                db.setStatus (trackId, file.existsAsFile() ? data::TrackStatus::unreadable : data::TrackStatus::missing);
             if (onDone)
                 onDone (r.error);
             return;

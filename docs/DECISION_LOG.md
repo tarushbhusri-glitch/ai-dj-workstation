@@ -178,3 +178,26 @@ opens the download page, so a compromised server cannot push code to users.
 All milestones of the master spec are implemented; the version is 1.0.0. Public distribution
 waits for the owner's JUCE licence decision (AGPLv3 or commercial), so the installer's licence
 page says "pre-release for private testing" until then.
+
+**D-036 (2026-12-10) - Online music: Audius and SoundCloud streaming, Spotify as a song list.**
+The owner wants songs without downloading files by hand (personal, in-house use). Audius has a
+public API with full-length streams that artists make streamable; SoundCloud's official API
+streams "playable" tracks with the user's own app keys. Spotify, Apple Music, TIDAL, Amazon and
+YouTube Music audio is DRM-protected or forbidden in DJ apps, so it is never played, recorded or
+ripped; Spotify is used only to read song lists (official Web API, PKCE, user's own Client ID)
+which are matched to playable copies. D-033 is replaced by this decision.
+
+**D-037 (2026-12-10) - Streams are cached, imported and analysed like files.**
+Beat-matched mixing needs the whole track decoded and analysed (BPM, grid, key, sections) before
+it plays, so a chosen online track is streamed into the app's private cache and imported as a
+normal library track with an `online_source` row (schema v2). The cache has a size limit; a
+removed file is streamed again on demand by a resolver hook used by the decoder, the analyser and
+the decks, so streamed tracks never show as "missing". SoundCloud HLS (fMP4 / MPEG-TS AAC) is
+assembled into one .m4a / .aac file and decoded by Media Foundation.
+
+**D-038 (2026-12-10) - The AI DJ's online crate.**
+Starting Autopilot / Co-pilot on the whole library also fetches about 12 Audius tracks that fit
+the request (genre mapped to Audius genres, mood search, popularity, 1.5-15 minutes, exclusions
+respected). They join the candidates once analysed; with an empty library Autopilot starts when
+the first ones are ready. It can be switched off; the CI smoke test switches it off so tests never
+depend on the internet (a separate, informational CI step checks the live service).

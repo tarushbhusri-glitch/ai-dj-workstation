@@ -11,6 +11,7 @@
 #include "aidj/control/DeckController.h"
 #include "aidj/control/LibraryScanner.h"
 
+#include <set>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -817,17 +818,16 @@ TEST_CASE ("Music services are listed honestly and credentials are never stored 
 {
     const auto& services = control::musicServices();
     REQUIRE_FALSE (services.empty());
-    int available = 0;
+    std::set<std::string> available;
     for (const auto& s : services)
     {
         CHECK_FALSE (s.detail.empty());
         if (s.status == control::MusicService::Status::available)
-        {
-            ++available;
-            CHECK (s.id == "local");   // only local files actually work
-        }
+            available.insert (s.id);
+        if (s.id == "drm")
+            CHECK (s.status == control::MusicService::Status::notAvailable);   // DRM services never "work"
     }
-    CHECK (available == 1);
+    CHECK (available == std::set<std::string> { "local", "audius" });   // the others need the user's keys
 #if defined(_WIN32)
     REQUIRE (control::CredentialStore::available());
     REQUIRE (control::CredentialStore::store ("test", "unit", "s3cret").empty());
@@ -835,8 +835,11 @@ TEST_CASE ("Music services are listed honestly and credentials are never stored 
     CHECK (control::CredentialStore::remove ("test", "unit"));
     CHECK (control::CredentialStore::load ("test", "unit").empty());
 #else
+    // Development builds: memory only for this run, nothing on disk.
     CHECK_FALSE (control::CredentialStore::available());
-    CHECK_FALSE (control::CredentialStore::store ("test", "unit", "s3cret").empty());
+    CHECK (control::CredentialStore::store ("test", "unit", "s3cret").empty());
+    CHECK (control::CredentialStore::load ("test", "unit") == "s3cret");
+    CHECK (control::CredentialStore::remove ("test", "unit"));
     CHECK (control::CredentialStore::load ("test", "unit").empty());
 #endif
 }

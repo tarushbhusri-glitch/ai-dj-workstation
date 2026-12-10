@@ -1,10 +1,9 @@
 #pragma once
-// Music sources and streaming services (spec Part 11, Rule 8 "no fabricated integrations").
+// Music sources (spec Part 11, Rule 8 "no fabricated integrations").
 //
-// The app plays the user's own files. Streaming services are listed so the user can see where
-// things stand, but each one stays "not available" until there is an official API and a
-// permission (partnership / licence) that allows its streams in DJ software. Nothing here makes
-// a network connection or imitates a sign-in.
+// Real, working sources only: the user's files, Audius (public API), SoundCloud (official API
+// with the user's own keys) and Spotify playlist import (metadata through the official Web API).
+// DRM-protected services are listed as not available, with the reason. See OnlineMusic.h.
 
 #include <string>
 #include <vector>
@@ -14,7 +13,7 @@ namespace aidj::control
 
 struct MusicService
 {
-    enum class Status { available, notAvailable };
+    enum class Status { available, needsSetup, notAvailable };
     std::string id;            // stable, e.g. "local"
     std::string name;
     Status status = Status::notAvailable;
@@ -23,9 +22,9 @@ struct MusicService
 
 [[nodiscard]] const std::vector<MusicService>& musicServices();
 
-/** Secure storage for service tokens (for future, permitted integrations). On Windows this is
-    the Windows Credential Manager (per-user, encrypted by the OS); elsewhere it is unavailable
-    and nothing is written in plain text. */
+/** Secure storage for service keys and tokens. On Windows this is the Windows Credential
+    Manager (per-user, encrypted by the OS). Elsewhere (development builds) secrets are kept in
+    memory for the current run only; nothing is written in plain text. */
 class CredentialStore
 {
 public:

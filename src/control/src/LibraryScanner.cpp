@@ -1,5 +1,7 @@
 #include "aidj/control/LibraryScanner.h"
 
+#include "aidj/control/StreamCache.h"
+
 #include "aidj/core/FileFingerprint.h"
 #include "aidj/core/TagReader.h"
 
@@ -241,6 +243,8 @@ void LibraryScanner::runJob (data::LibraryDatabase& db, const Job& job)
                 currentProgress.store (0.5 * static_cast<double> (i) / static_cast<double> (std::max<std::size_t> (1, all.size())));
                 const auto& t = all[i];
                 const juce::File f (juce::String (t.filePath));
+                if (! t.onlineProvider.empty() || isStreamCacheFile (f))
+                    continue;   // streamed tracks live in the cache, which manages them itself
                 if (! f.existsAsFile())
                 {
                     if (t.status != data::TrackStatus::missing)

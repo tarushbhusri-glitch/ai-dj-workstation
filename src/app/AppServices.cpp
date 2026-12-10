@@ -1,6 +1,7 @@
 #include "AppServices.h"
 
 #include "MidiController.h"
+#include "OnlineServices.h"
 
 #include "aidj/control/DemoLibrary.h"
 
@@ -38,6 +39,7 @@ AppServices::AppServices (control::AppPaths paths, bool openAudio)
         if (autoDjController != nullptr)
             autoDjController->markLibraryChanged();
         libraryChanged();
+        retryPendingStart();
     };
     for (int i = 0; i < kNumDecks; ++i)
         decks[static_cast<std::size_t> (i)] = std::make_unique<control::DeckController> (i, audioEngine, *database, trackLoader);
@@ -62,6 +64,14 @@ AppServices::AppServices (control::AppPaths paths, bool openAudio)
         }
     }
     midiController = std::make_unique<MidiController> (*this);
+    onlineServices = std::make_unique<OnlineServices> (*this);
+    onlineServices->onTrackAdded = [this] (std::int64_t id)
+    {
+        libraryChanged();
+        analysisService->analyseNow ({ id }, false);
+        if (autoDjController != nullptr)
+            autoDjController->markLibraryChanged();
+    };
 
     scannerListener = std::make_unique<ScannerListener> (*this);
     libraryScanner->addChangeListener (scannerListener.get());
@@ -86,6 +96,7 @@ AppServices::AppServices (control::AppPaths paths, bool openAudio)
 AppServices::~AppServices()
 {
     stopTimer();
+    onlineServices.reset();
     midiController.reset();
     libraryScanner->removeChangeListener (scannerListener.get());
     if (audioOpen)
@@ -144,9 +155,33 @@ juce::String AppServices::startAi (control::DjMode mode, const juce::String& req
         only = database->playlistTrackIds (playlistId);
     if (playlistId > 0 && only.empty())
         return "That playlist is empty";
-    const auto error = autoDjController->start (brain::parseSessionRequest (text.toStdString()), mode, 0, std::move (only));
+    const auto parsed = brain::parseSessionRequest (text.toStdString());
+    const bool useOnline = playlistId <= 0 && onlineServices->aiCrateEnabled() && onlineServices->audiusEnabled();
+    if (useOnline)
+        onlineServices->fillCrate (parsed);   // more choice for the AI: songs from Audius that fit the request
+    const auto error = autoDjController->start (parsed, mode, 0, std::move (only));
+    pendingStart = {};
+    if (! error.empty() && useOnline)
+    {
+        // Nothing playable yet (empty library, or nothing that fits): start when the online songs are ready.
+        pendingStart = { true, mode, text };
+        sendChangeMessage();
+        return {};
+    }
     sendChangeMessage();
     return juce::String::fromUTF8 (error.c_str());
+}
+
+void AppServices::retryPendingStart()
+{
+    if (! pendingStart.active || autoDjController->active())
+        return;
+    const auto error = autoDjController->start (brain::parseSessionRequest (pendingStart.request.toStdString()), pendingStart.mode, 0, {});
+    if (error.empty())
+        pendingStart = {};
+    else if (! onlineServices->crateBusy() && analysisService->remaining() == 0 && ! analysisService->isBusy())
+        pendingStart = {};   // everything fetched and analysed and still nothing fits: give up quietly
+    sendChangeMessage();
 }
 
 juce::String AppServices::playSet (const juce::String& request, std::vector<std::int64_t> trackIds)

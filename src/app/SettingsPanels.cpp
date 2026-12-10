@@ -1,5 +1,8 @@
 #include "SettingsPanels.h"
 
+#include "OnlineServices.h"
+#include "aidj/control/Spotify.h"
+
 #include "MidiController.h"
 
 #include "aidj/control/MusicServices.h"
@@ -275,41 +278,198 @@ void MidiPanel::resized()
 //==============================================================================
 ServicesPanel::ServicesPanel (AppServices& s) : services (s)
 {
+    auto& online = services.online();
     styleValue (help, Fonts::small(), Colours::textMuted, juce::Justification::topLeft);
-    help.setText (juce::String ("Where your music can come from. ")
-                      + (control::CredentialStore::available()
-                             ? "Any future sign-in would be kept in Windows Credential Manager, never in the app's files."
-                             : "Sign-ins are not supported on this system."),
+    help.setText (juce::String ("Where songs come from besides your own files. Keys and sign-ins are kept ")
+                      + (control::CredentialStore::available() ? "in Windows Credential Manager, never in the app's files."
+                                                               : "in memory for this run only on this system."),
                   juce::dontSendNotification);
-    addAndMakeVisible (help);
+
+    for (auto* l : { &audiusTitle, &scTitle, &spTitle, &cacheTitle })
+        styleValue (*l, Fonts::body(), Colours::textPrimary);
+    for (auto* l : { &audiusInfo, &scInfo, &spInfo, &cacheInfo, &unavailable })
+        styleValue (*l, Fonts::small(), Colours::textMuted, juce::Justification::topLeft);
+    for (auto* l : { &scStatus, &spStatus })
+        styleValue (*l, Fonts::small(), Colours::accent);
+
+    audiusTitle.setText ("Audius", juce::dontSendNotification);
+    audiusInfo.setText ("Free music platform: full-length tracks that artists make streamable. No account or key needed. "
+                        "Search it on the Online Music page.",
+                        juce::dontSendNotification);
+    audiusToggle.onClick = [this] { services.online().setAudiusEnabled (audiusToggle.getToggleState()); };
+    crateToggle.setTooltip ("When you start Autopilot or Co-pilot on the whole library, the AI fetches about 12 fitting songs "
+                            "from Audius, analyses them and mixes them in with yours.");
+    crateToggle.onClick = [this] { services.online().setAiCrateEnabled (crateToggle.getToggleState()); };
+
+    scTitle.setText ("SoundCloud", juce::dontSendNotification);
+    scInfo.setText ("Uses your own free API keys. Open soundcloud.com/you/apps (Get keys), register an app, then paste its "
+                    "Client ID and Client Secret here. Only tracks SoundCloud allows to be played in full are offered.",
+                    juce::dontSendNotification);
+    scId.setTextToShowWhenEmpty ("Client ID", Colours::textFaint);
+    scSecret.setTextToShowWhenEmpty ("Client Secret", Colours::textFaint);
+    scSecret.setPasswordCharacter (static_cast<juce::juce_wchar> (0x2022));
+    for (auto* e : { &scId, &scSecret, &spId })
+        e->setFont (juce::Font (Fonts::body()));
+    scOpen.onClick = [] { juce::URL ("https://soundcloud.com/you/apps").launchInDefaultBrowser(); };
+    scSave.onClick = [this] {
+        scStatus.setText ("Checking the keys with SoundCloud...", juce::dontSendNotification);
+        scSave.setEnabled (false);
+        services.online().setSoundCloudKeys (scId.getText(), scSecret.getText(), [this, weak = std::weak_ptr<bool> (alive)] (juce::String error) {
+            if (weak.expired())
+                return;
+            scSave.setEnabled (true);
+            scSecret.clear();
+            scStatus.setText (error.isEmpty() ? juce::String ("Connected: SoundCloud search works on the Online Music page.")
+                                              : "Not saved: " + error,
+                              juce::dontSendNotification);
+            scStatus.setColour (juce::Label::textColourId, error.isEmpty() ? Colours::success : Colours::warning);
+            message (error.isEmpty() ? juce::String ("SoundCloud is set up") : "SoundCloud: " + error);
+        });
+    };
+    scForget.onClick = [this] {
+        services.online().forgetSoundCloud();
+        scId.clear();
+        scSecret.clear();
+        scStatus.setText ("Keys removed.", juce::dontSendNotification);
+    };
+
+    spTitle.setText ("Spotify playlist import", juce::dontSendNotification);
+    spInfo.setText (juce::String ("Reads your playlists and Liked Songs (never the audio). Open the Spotify dashboard, Create app, "
+                                  "set the Redirect URI to ")
+                    + control::kSpotifyRedirectUri
+                    + ", tick Web API, save, then copy the Client ID here. Spotify allows Development Mode apps for "
+                      "Premium accounts; add your own Spotify login under User Management if asked.",
+                    juce::dontSendNotification);
+    spId.setTextToShowWhenEmpty ("Spotify Client ID (32 characters)", Colours::textFaint);
+    spSave.onClick = [this] {
+        services.online().setSpotifyClientId (spId.getText());
+        spStatus.setText (services.online().spotifyClientId().length() == 32
+                              ? juce::String ("Saved. Connect on the Online Music page.")
+                              : juce::String ("That does not look like a Client ID (32 letters and digits)."),
+                          juce::dontSendNotification);
+    };
+    spOpen.onClick = [] { juce::URL ("https://developer.spotify.com/dashboard").launchInDefaultBrowser(); };
+
+    cacheTitle.setText ("Stream cache", juce::dontSendNotification);
+    const double limits[] = { 2, 5, 10, 20, 50, 100 };
+    for (int i = 0; i < 6; ++i)
+        cacheLimit.addItem ("Keep up to " + juce::String (limits[i], 0) + " GB", i + 1);
+    cacheLimit.onChange = [this, limits] {
+        const auto i = cacheLimit.getSelectedId() - 1;
+        if (i >= 0 && i < 6)
+            services.online().setCacheLimitGb (limits[i]);
+    };
+    clearCache.onClick = [this] {
+        services.online().clearCache();
+        refresh();
+        message ("Stream cache cleared. Streamed songs stay in the library and stream again when played.");
+    };
+
+    unavailable.setText ("Not possible: Apple Music, TIDAL, Amazon Music and YouTube Music audio is DRM-protected or not allowed "
+                         "in DJ apps. Buy DRM-free copies (Beatport, Bandcamp, Juno Download) and add the folder to the library.",
+                         juce::dontSendNotification);
+
+    for (auto* c : std::initializer_list<juce::Component*> {
+             &help, &audiusTitle, &audiusInfo, &audiusToggle, &crateToggle, &scTitle, &scInfo, &scId, &scSecret, &scSave, &scForget,
+             &scOpen, &scStatus, &spTitle, &spInfo, &spId, &spSave, &spOpen, &spStatus, &cacheTitle, &cacheInfo, &cacheLimit,
+             &clearCache, &unavailable })
+        addAndMakeVisible (c);
+    online.addChangeListener (this);
+    refresh();
+}
+
+ServicesPanel::~ServicesPanel()
+{
+    services.online().removeChangeListener (this);
+}
+
+void ServicesPanel::refresh()
+{
+    auto& online = services.online();
+    audiusToggle.setToggleState (online.audiusEnabled(), juce::dontSendNotification);
+    crateToggle.setToggleState (online.aiCrateEnabled(), juce::dontSendNotification);
+    crateToggle.setEnabled (online.audiusEnabled());
+    if (! scId.hasKeyboardFocus (true) && scId.isEmpty())
+        scId.setText (online.soundCloudClientId(), false);
+    if (scStatus.getText().isEmpty() || ! scSave.isEnabled())
+        scStatus.setText (online.soundCloudReady() ? "Keys saved." : "Not set up.", juce::dontSendNotification);
+    if (! spId.hasKeyboardFocus (true) && spId.isEmpty())
+        spId.setText (online.spotifyClientId(), false);
+    if (spStatus.getText().isEmpty())
+        spStatus.setText (online.spotifyConnected() ? "Connected." : online.spotifyClientId().isEmpty() ? "Not set up." : "Client ID saved.",
+                          juce::dontSendNotification);
+    const auto gb = online.cacheLimitGb();
+    const double limits[] = { 2, 5, 10, 20, 50, 100 };
+    for (int i = 0; i < 6; ++i)
+        if (std::abs (limits[i] - gb) < 0.01)
+            cacheLimit.setSelectedId (i + 1, juce::dontSendNotification);
+    const auto used = static_cast<double> (online.cacheBytes()) / (1024.0 * 1024.0 * 1024.0);
+    cacheInfo.setText ("Streamed songs are kept in the app's own cache so they play and mix instantly. Using "
+                           + juce::String (used, 2) + " GB. When it is full, the least recently played are removed and "
+                           "stream again when needed.",
+                       juce::dontSendNotification);
 }
 
 void ServicesPanel::paint (juce::Graphics& g)
 {
-    auto area = getLocalBounds().withTrimmedTop (30);
-    for (const auto& svc : control::musicServices())
+    g.setColour (Colours::panel);
+    for (auto* title : { &audiusTitle, &scTitle, &spTitle, &cacheTitle })
     {
-        auto r = area.removeFromTop (64).reduced (0, 4);
-        g.setColour (Colours::panel);
+        auto r = title->getBounds().withHeight (title == &audiusTitle ? 112 : title == &cacheTitle ? 86 : 124).expanded (8, 4);
+        r.setWidth (getWidth());
+        r.setX (0);
         g.fillRoundedRectangle (r.toFloat(), Spacing::radius);
-        r = r.reduced (12, 6);
-        const bool ok = svc.status == control::MusicService::Status::available;
-        auto top = r.removeFromTop (20);
-        g.setColour (ok ? Colours::accent : Colours::textFaint);
-        g.setFont (juce::Font (Fonts::label()));
-        g.drawText (ok ? "AVAILABLE" : "NOT AVAILABLE", top.removeFromRight (120), juce::Justification::centredRight);
-        g.setColour (Colours::textPrimary);
-        g.setFont (juce::Font (Fonts::body()));
-        g.drawText (utf8 (svc.name), top, juce::Justification::centredLeft, true);
-        g.setColour (Colours::textMuted);
-        g.setFont (juce::Font (Fonts::small()));
-        g.drawFittedText (utf8 (svc.detail), r, juce::Justification::topLeft, 2);
     }
 }
 
 void ServicesPanel::resized()
 {
-    help.setBounds (getLocalBounds().removeFromTop (28));
+    auto area = getLocalBounds().reduced (8, 0);
+    help.setBounds (area.removeFromTop (30));
+    area.removeFromTop (10);
+
+    audiusTitle.setBounds (area.removeFromTop (22));
+    audiusInfo.setBounds (area.removeFromTop (32));
+    auto row = area.removeFromTop (26);
+    audiusToggle.setBounds (row.removeFromLeft (140));
+    crateToggle.setBounds (row);
+    area.removeFromTop (30);
+
+    scTitle.setBounds (area.removeFromTop (22));
+    scInfo.setBounds (area.removeFromTop (32));
+    row = area.removeFromTop (Spacing::controlHeight);
+    const auto third = (row.getWidth() - 330) / 2;
+    scId.setBounds (row.removeFromLeft (third).reduced (0, 2));
+    row.removeFromLeft (6);
+    scSecret.setBounds (row.removeFromLeft (third).reduced (0, 2));
+    row.removeFromLeft (6);
+    scSave.setBounds (row.removeFromLeft (120));
+    row.removeFromLeft (4);
+    scForget.setBounds (row.removeFromLeft (100));
+    row.removeFromLeft (4);
+    scOpen.setBounds (row);
+    scStatus.setBounds (area.removeFromTop (24));
+    area.removeFromTop (22);
+
+    spTitle.setBounds (area.removeFromTop (22));
+    spInfo.setBounds (area.removeFromTop (46));
+    row = area.removeFromTop (Spacing::controlHeight);
+    spOpen.setBounds (row.removeFromRight (200));
+    row.removeFromRight (6);
+    spSave.setBounds (row.removeFromRight (80));
+    row.removeFromRight (6);
+    spId.setBounds (row.reduced (0, 2));
+    spStatus.setBounds (area.removeFromTop (24));
+    area.removeFromTop (22);
+
+    cacheTitle.setBounds (area.removeFromTop (22));
+    cacheInfo.setBounds (area.removeFromTop (32));
+    row = area.removeFromTop (Spacing::controlHeight);
+    cacheLimit.setBounds (row.removeFromLeft (200));
+    row.removeFromLeft (8);
+    clearCache.setBounds (row.removeFromLeft (130));
+    area.removeFromTop (20);
+    unavailable.setBounds (area.removeFromTop (34));
 }
 
 //==============================================================================
@@ -327,13 +487,13 @@ UpdatesPanel::UpdatesPanel (AppServices& s) : services (s)
     styleValue (result, Fonts::small(), Colours::accent);
     checkButton.setEnabled (configured);
     checkButton.onClick = [this] { check(); };
-    openButton.setVisible (false);
     openButton.onClick = [this] {
         if (control::isSafeHttpsUrl (downloadUrl.toStdString()))
             juce::URL (downloadUrl).launchInDefaultBrowser();
     };
     for (auto* c : { (juce::Component*) &info, (juce::Component*) &result, (juce::Component*) &checkButton, (juce::Component*) &openButton })
         addAndMakeVisible (c);
+    openButton.setVisible (false);   // shown when an update is found
 }
 
 UpdatesPanel::~UpdatesPanel() = default;

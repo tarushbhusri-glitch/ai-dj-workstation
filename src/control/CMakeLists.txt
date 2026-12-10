@@ -9,7 +9,12 @@ add_library(aidj_control STATIC
     src/DeckController.cpp
     src/LibraryScanner.cpp
     src/MidiMapping.cpp
+    src/Http.cpp
     src/MusicServices.cpp
+    src/OnlineMusic.cpp
+    src/PlaylistImport.cpp
+    src/Spotify.cpp
+    src/StreamCache.cpp
     src/SessionReport.cpp
     src/TrackLoadService.cpp
     src/UpdateCheck.cpp)
