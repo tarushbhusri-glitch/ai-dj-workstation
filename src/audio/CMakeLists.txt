@@ -14,14 +14,17 @@ target_link_libraries(aidj_juce
         juce::juce_audio_processors
         juce::juce_audio_utils
         juce::juce_core
+        juce::juce_dsp
         juce::juce_data_structures
         juce::juce_events
         juce::juce_graphics
         juce::juce_gui_basics
         juce::juce_gui_extra
     PUBLIC
-        juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags)
+        juce::juce_recommended_config_flags)
+if(AIDJ_ENABLE_LTO)
+    target_link_libraries(aidj_juce PUBLIC juce::juce_recommended_lto_flags)
+endif()
 
 target_compile_definitions(aidj_juce
     PUBLIC
@@ -47,10 +50,11 @@ target_compile_definitions(aidj_juce
         JUCE_PLUGINHOST_AU=0
         JUCE_PLUGINHOST_LADSPA=0
         JUCE_PLUGINHOST_LV2=0
+        JUCE_USE_OPUS=1
     INTERFACE
         $<TARGET_PROPERTY:aidj_juce,COMPILE_DEFINITIONS>)
 
-target_include_directories(aidj_juce
+target_include_directories(aidj_juce SYSTEM
     INTERFACE $<TARGET_PROPERTY:aidj_juce,INCLUDE_DIRECTORIES>)
 
 set_target_properties(aidj_juce PROPERTIES
@@ -63,9 +67,17 @@ set_target_properties(aidj_juce PROPERTIES
 # Real-time audio engine: decks, command scheduling, track loading.
 add_library(aidj_audio STATIC
     src/AudioEngine.cpp
+    src/DeckPlayer.cpp
+    src/DecodedTrack.cpp
+    src/MixerDsp.cpp
     src/TrackLoader.cpp
-    src/DeviceSettings.cpp)
+    src/DeviceSettings.cpp
+    src/platform/PlatformFormats.cpp)
+if(WIN32)
+    target_sources(aidj_audio PRIVATE src/platform/MediaFoundationFormat.cpp)
+    target_link_libraries(aidj_audio PRIVATE mfplat mfreadwrite mfuuid propsys ole32)
+endif()
 add_library(aidj::audio ALIAS aidj_audio)
 target_include_directories(aidj_audio PUBLIC include)
-target_link_libraries(aidj_audio PUBLIC aidj::core aidj::juce)
+target_link_libraries(aidj_audio PUBLIC aidj::core aidj::juce PRIVATE aidj::signalsmith)
 aidj_set_warnings(aidj_audio)

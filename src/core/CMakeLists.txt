@@ -1,7 +1,13 @@
 # aidj_core: platform-independent, framework-independent C++20 logic.
 # Rule: nothing in this library may include JUCE or any OS header.
 add_library(aidj_core STATIC
+    src/Automation.cpp
     src/EngineCommand.cpp
+    src/FileFingerprint.cpp
+    src/MusicalKey.cpp
+    src/MusicProfile.cpp
+    src/MixerMath.cpp
+    src/TagReader.cpp
     src/SupportedFormats.cpp
     src/TimeFormat.cpp)
 add_library(aidj::core ALIAS aidj_core)

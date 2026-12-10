@@ -4,10 +4,19 @@ include(Catch)
 add_executable(aidj_core_tests
     core/SpscQueueTests.cpp
     core/EngineCommandTests.cpp
-    core/FormatAndTimeTests.cpp)
+    core/FormatAndTimeTests.cpp
+    core/MusicTheoryTests.cpp
+    core/TagReaderTests.cpp)
 target_link_libraries(aidj_core_tests PRIVATE aidj::core Catch2::Catch2WithMain)
 aidj_set_warnings(aidj_core_tests)
 catch_discover_tests(aidj_core_tests TEST_PREFIX "core: ")
+
+# --- Data tests: SQLite library ------------------------------------------------
+add_executable(aidj_data_tests
+    data/LibraryDatabaseTests.cpp)
+target_link_libraries(aidj_data_tests PRIVATE aidj::data Catch2::Catch2WithMain)
+aidj_set_warnings(aidj_data_tests)
+catch_discover_tests(aidj_data_tests TEST_PREFIX "data: ")
 
 # --- Audio tests: engine, decoding, devices -------------------------------------
 add_executable(aidj_audio_tests
@@ -34,3 +43,12 @@ if(TARGET aidj_playcheck)
              COMMAND aidj_playcheck --offline "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/does_not_exist.wav")
     set_tests_properties("e2e: playcheck rejects missing file" PROPERTIES WILL_FAIL TRUE)
 endif()
+
+# --- Control layer tests: scanner, deck controller -------------------------------
+add_executable(aidj_control_tests
+    audio/TestSignals.cpp
+    control/ControlTests.cpp)
+target_link_libraries(aidj_control_tests PRIVATE aidj::control Catch2::Catch2WithMain)
+target_compile_definitions(aidj_control_tests PRIVATE AIDJ_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+aidj_set_warnings(aidj_control_tests)
+catch_discover_tests(aidj_control_tests TEST_PREFIX "control: ")

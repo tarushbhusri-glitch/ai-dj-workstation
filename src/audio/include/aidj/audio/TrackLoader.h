@@ -44,6 +44,9 @@ public:
     /** Wildcard for file choosers, e.g. "*.wav;*.mp3;...". */
     [[nodiscard]] juce::String fileWildcard() const;
 
+    /** True if a registered decoder handles this extension (with or without the dot). */
+    [[nodiscard]] bool canDecodeExtension (const juce::String& extension) const;
+
     /** Names of decoders registered on this platform. */
     [[nodiscard]] juce::StringArray registeredFormatNames() const;
 

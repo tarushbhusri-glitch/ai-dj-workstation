@@ -1,0 +1,12 @@
+# aidj_control: DJ control layer (spec 5.4) and application services: library scanning,
+# background decoding, deck control. Runs on the message thread and worker threads;
+# talks to the audio engine only through its command API.
+add_library(aidj_control STATIC
+    src/AppPaths.cpp
+    src/DeckController.cpp
+    src/LibraryScanner.cpp
+    src/TrackLoadService.cpp)
+add_library(aidj::control ALIAS aidj_control)
+target_include_directories(aidj_control PUBLIC include)
+target_link_libraries(aidj_control PUBLIC aidj::audio aidj::data)
+aidj_set_warnings(aidj_control)

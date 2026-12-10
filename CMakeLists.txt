@@ -17,14 +17,17 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 option(AIDJ_BUILD_TESTS "Build the unit/integration test suite" ON)
-option(AIDJ_BUILD_TOOLS "Build command-line tools (aidj_playcheck)" ON)
+option(AIDJ_BUILD_TOOLS "Build command-line tools (aidj_playcheck, aidj_analyze, aidj_automix)" ON)
+option(AIDJ_ENABLE_LTO "Link-time optimisation for release builds" ON)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(AidjDependencies)   # JUCE (+ Catch2 when tests are enabled)
 include(AidjWarnings)
 
 add_subdirectory(src/core)    # Pure C++20, no JUCE: shared business logic
+add_subdirectory(src/data)    # SQLite persistence (pure C++)
 add_subdirectory(src/audio)   # JUCE-backed audio engine
+add_subdirectory(src/control) # DJ control layer and background services
 add_subdirectory(src/app)     # Desktop GUI application
 
 if(AIDJ_BUILD_TOOLS)

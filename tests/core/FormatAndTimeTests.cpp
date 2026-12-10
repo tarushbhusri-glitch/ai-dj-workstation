@@ -38,7 +38,9 @@ TEST_CASE ("Supported extensions are case-insensitive and dot-optional", "[core]
 
     REQUIRE_FALSE (isSupportedExtension (".txt"));
     REQUIRE_FALSE (isSupportedExtension (""));
-    REQUIRE_FALSE (isSupportedExtension (".m4a"));   // planned, not yet supported (documented)
+    REQUIRE_FALSE (isSupportedExtension (".m4a"));   // needs the platform (Media Foundation) decoder
+    REQUIRE (isKnownExtension (".M4A"));
+    REQUIRE_FALSE (isKnownExtension (".txt"));
     REQUIRE (normaliseExtension ("MP3") == ".mp3");
 }
 
