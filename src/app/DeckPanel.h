@@ -33,6 +33,7 @@ public:
     std::function<void (const juce::String&)> onMessage;
     /** A library row was dragged onto the deck. */
     std::function<void (std::int64_t trackId, int deck)> onTrackDropped;
+    std::function<void (std::int64_t trackId)> onAnalyseRequest;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -55,6 +56,8 @@ private:
     juce::Colour colour;
 
     juce::Label titleLabel, artistLabel, bpmLabel, tempoLabel, keyLabel, timeLabel, remainLabel, statusLabel;
+    juce::TextButton gridButton { "GRID" };
+    void showGridMenu();
     OverviewWaveform overview;
 
     juce::TextButton cueButton { "CUE" }, playButton { "PLAY" };
@@ -70,7 +73,9 @@ private:
 
     audio::DeckSnapshot last;
     std::int64_t shownTrack = -1;
+    std::shared_ptr<const core::TrackAnalysis> shownAnalysis;
     bool loading = false;
+    juce::String loadError;
     bool dropHover = false;
 };
 

@@ -5,8 +5,8 @@ Platform: Windows x64 (macOS deferred by product decision, architecture kept por
 | Milestone | Deliverable | Status |
 |---|---|---|
 | M0 Foundation | Working application foundation | **Complete** (2026-12-09) |
-| M1 Core DJ workstation | Working manual two-deck DJ app | Next |
-| M2 Music intelligence | App analyses and describes songs | Planned |
+| M1 Core DJ workstation | Working manual two-deck DJ app | **Complete** (2026-12-10) |
+| M2 Music intelligence | App analyses and describes songs | **Complete** (2026-12-10) |
 | M3 Initial AI DJ | Working automatic mixing engine | Planned |
 | M4 Advanced transitions | Mid-song, vocal-aware, stem transitions | Planned |
 | M5 Operating modes | Autopilot / Co-pilot / Manual, beginner + pro UI | Planned |
@@ -28,26 +28,29 @@ Open items carried forward:
   `aidj_playcheck --play` on the dev PC.
 * ASIO not enabled (requires Steinberg SDK licence acceptance).
 
-## M1 - Core DJ workstation (next)
+## M1 - Core DJ workstation (complete)
 
-1. SQLite library (`src/library`): schema migrations 0001, import file/folder, metadata via TagLib
-   (LGPL, dynamic link) or JUCE metadata, duplicate + missing-file detection, search/sort.
-2. Two decks in the UI (engine already supports N decks), deck load from library.
-3. Mixer in the engine: per-deck 3-band EQ (kill-capable), HP/LP filter, channel faders,
-   crossfader with selectable curve, master limiter for headroom.
-4. Tempo control (+/-8/16/50 %) with pitch-preserving time-stretch: evaluate Signalsmith Stretch (MIT)
-   first; Rubber Band only if a commercial licence is bought.
-5. Waveform overview + zoomed waveform, generated off-thread and cached on disk.
-6. Cue points (hot cues) and basic loops.
-7. AAC/M4A via Windows Media Foundation adapter.
-8. Tests: mixer DSP (EQ/filter frequency response, crossfader law), library DB migrations, import of
-   all formats, waveform generation, two-deck engine render, no-allocation test extended to the mixer.
+Two in-memory decks; 3-band isolator EQ with kills, one-knob filter, channel faders, crossfader
+curves, master limiter, headphone cue (outputs 3/4); echo / reverb / flanger / gate FX; tempo
+fader with ranges, key lock and key shift (Signalsmith Stretch); CDJ cue, 8 hot cues, beat loops,
+loop in/out, beat jump, sync with phase lock, nudge; automation scripts with manual takeover;
+SQLite library (schema v1, all spec entities) with import, watched folders, tags, artwork,
+relinking of moved files, missing / duplicate detection, playlists, ratings, metadata edits;
+AAC/M4A via Media Foundation; desktop UI with navigation, decks, waveforms, mixer, library and
+settings; GUI smoke test with screenshots in CI.
 
-## M2 - Music intelligence
+## M2 - Music intelligence (complete)
 
-ONNX Runtime integration (CPU EP), background analysis queue, BPM/beat/downbeat (Beat This!, MIT),
-key detection, section segmentation, energy curve, mixing-point candidates, confidence + model
-versions in DB. See AI_RESEARCH.md for model candidates and licence findings.
+Pure C++ analysis library (`src/analysis`): tempo (0.01 BPM grid fit), beats, downbeats, key and key
+changes, energy curve, loudness, danceability, vocal estimate, sections (intro / build-up / drop /
+breakdown / outro ...), mixing points with reasons, mood estimate; confidences and algorithm
+versions stored. Background `AnalysisService`; deck shows BPM, key, current section and bars to
+the next one; overview shows structure and mixing points; beat-grid corrections (halve / double /
+set bar start / shift / reset) and re-analysis. `aidj_analyze` CLI.
+
+Deferred: neural models via ONNX Runtime (Beat This! for beats, a licensed vocal / genre model).
+The DSP pipeline keeps the .exe self-contained and fast on an i3; the neural models will plug in
+behind the same `TrackAnalysis` interface when ONNX Runtime is added to the build.
 
 ## M3-M7
 

@@ -8,6 +8,7 @@
 
 #include "aidj/audio/AudioEngine.h"
 #include "aidj/audio/DeviceSettings.h"
+#include "aidj/control/AnalysisService.h"
 #include "aidj/control/AppPaths.h"
 #include "aidj/control/DeckController.h"
 #include "aidj/control/LibraryScanner.h"
@@ -37,6 +38,7 @@ public:
     [[nodiscard]] data::LibraryDatabase& db() noexcept { return *database; }
     [[nodiscard]] control::LibraryScanner& scanner() noexcept { return *libraryScanner; }
     [[nodiscard]] control::TrackLoadService& loader() noexcept { return trackLoader; }
+    [[nodiscard]] control::AnalysisService& analysis() noexcept { return *analysisService; }
     [[nodiscard]] control::DeckController& deck (int index) noexcept { return *decks[static_cast<std::size_t> (index)]; }
 
     [[nodiscard]] const juce::String& audioError() const noexcept { return deviceError; }
@@ -62,6 +64,7 @@ private:
     std::unique_ptr<data::LibraryDatabase> database;
     control::TrackLoadService trackLoader;
     std::unique_ptr<control::LibraryScanner> libraryScanner;
+    std::unique_ptr<control::AnalysisService> analysisService;
     std::array<std::unique_ptr<control::DeckController>, kNumDecks> decks;
 
     struct ScannerListener;

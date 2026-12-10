@@ -73,6 +73,8 @@ MainComponent::MainComponent (control::AppPaths paths, bool openAudio)
     addAndMakeVisible (statusLabel);
     addAndMakeVisible (deviceLabel);
     addAndMakeVisible (cpuLabel);
+    styleValue (analysisLabel, Fonts::small(), Colours::ai, juce::Justification::centredRight);
+    addAndMakeVisible (analysisLabel);
 
     if (services->audioError().isNotEmpty())
         setStatus ("Audio device problem: " + services->audioError() + ". Choose a device in Settings.", Colours::error);
@@ -178,7 +180,11 @@ juce::String MainComponent::describeState()
         const auto snap = services->engine().snapshot (d);
         s << "deck" << (d == 0 ? "A" : "B") << ": loaded=" << (snap.loaded ? "yes" : "no") << " playing=" << (snap.playing ? "yes" : "no")
           << " position=" << juce::String (snap.positionSeconds, 3) << " length=" << juce::String (snap.lengthSeconds, 3)
-          << " track=" << snap.trackName << "\n";
+          << " track=" << snap.trackName;
+        if (auto a = services->deck (d).analysis())
+            s << " bpm=" << juce::String (a->bpm, 2) << " key=" << (a->key ? juce::String (a->key->camelot()) : juce::String ("none"))
+              << " sections=" << static_cast<int> (a->sections.size()) << " mixpoints=" << static_cast<int> (a->mixPoints.size());
+        s << "\n";
     }
     s << "status=" << statusLabel.getText();
     return s;
@@ -220,6 +226,7 @@ void MainComponent::resized()
     }
     auto status = area.removeFromBottom (kStatusHeight).reduced (12, 0);
     cpuLabel.setBounds (status.removeFromRight (90));
+    analysisLabel.setBounds (status.removeFromRight (std::min (360, status.getWidth() / 3)));
     deviceLabel.setBounds (status.removeFromRight (std::min (440, status.getWidth() / 2)));
     statusLabel.setBounds (status);
 
@@ -268,6 +275,18 @@ void MainComponent::timerCallback()
     deviceLabel.setText (dm.getCurrentAudioDevice() != nullptr ? services->deviceSummary() : juce::String ("No audio device"),
                          juce::dontSendNotification);
     cpuLabel.setText ("CPU " + juce::String (dm.getCpuUsage() * 100.0, 0) + "%", juce::dontSendNotification);
+    auto& analysis = services->analysis();
+    juce::String analysing;
+    if (const auto id = analysis.currentTrackId(); id != 0)
+    {
+        juce::String title = "track";
+        if (auto t = services->db().track (id))
+            title = juce::String::fromUTF8 (t->displayTitle().c_str());
+        analysing << "Analysing " << title << "  " << juce::roundToInt (analysis.currentProgress() * 100.0) << "%";
+        if (analysis.remaining() > 1)
+            analysing << "  (" << analysis.remaining() - 1 << " more)";
+    }
+    analysisLabel.setText (analysing, juce::dontSendNotification);
     if (statusTime != 0 && juce::Time::getMillisecondCounter() - statusTime > 12000)
     {
         statusLabel.setText ({}, juce::dontSendNotification);

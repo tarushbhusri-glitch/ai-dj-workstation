@@ -18,6 +18,13 @@ target_link_libraries(aidj_data_tests PRIVATE aidj::data Catch2::Catch2WithMain)
 aidj_set_warnings(aidj_data_tests)
 catch_discover_tests(aidj_data_tests TEST_PREFIX "data: ")
 
+# --- Analysis tests: music intelligence on synthetic audio ----------------------
+add_executable(aidj_analysis_tests
+    analysis/AnalysisTests.cpp)
+target_link_libraries(aidj_analysis_tests PRIVATE aidj::analysis Catch2::Catch2WithMain)
+aidj_set_warnings(aidj_analysis_tests)
+catch_discover_tests(aidj_analysis_tests TEST_PREFIX "analysis: ")
+
 # --- Audio tests: engine, decoding, devices -------------------------------------
 add_executable(aidj_audio_tests
     audio/TestSignals.cpp
@@ -52,3 +59,9 @@ target_link_libraries(aidj_control_tests PRIVATE aidj::control Catch2::Catch2Wit
 target_compile_definitions(aidj_control_tests PRIVATE AIDJ_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 aidj_set_warnings(aidj_control_tests)
 catch_discover_tests(aidj_control_tests TEST_PREFIX "control: ")
+
+if(TARGET aidj_analyze)
+    add_test(NAME "e2e: analyze reports too-short audio as a failure"
+             COMMAND aidj_analyze "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/sine_440hz_1s.mp3")
+    set_tests_properties("e2e: analyze reports too-short audio as a failure" PROPERTIES WILL_FAIL TRUE)
+endif()

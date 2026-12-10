@@ -98,12 +98,27 @@ void OverviewWaveform::paint (juce::Graphics& g)
         g.setColour (Colours::success.withAlpha (0.25f));
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xFor (markers.loopStart), 0.0f, xFor (markers.loopEnd), bounds.getBottom()));
     }
-    // Analysed section boundaries (if any) as faint ticks along the bottom.
+    // Song structure strip along the bottom (energy-coloured) and mixing points.
     if (analysis != nullptr)
     {
-        g.setColour (Colours::textFaint);
         for (const auto& s : analysis->sections)
-            g.fillRect (xFor (s.start), bounds.getBottom() - 6.0f, 1.0f, 6.0f);
+        {
+            const auto x0 = xFor (s.start), x1 = xFor (s.end);
+            const auto c = Colours::ai.interpolatedWith (Colours::error, static_cast<float> (juce::jlimit (0.0, 1.0, s.energy)));
+            g.setColour (c.withAlpha (0.8f));
+            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (x0 + 1.0f, bounds.getBottom() - 6.0f, x1 - 1.0f, bounds.getBottom()));
+        }
+        for (const auto& p : analysis->mixPoints)
+        {
+            const auto x = xFor (p.time);
+            juce::Path tri;
+            if (p.kind == core::MixPointKind::entry)
+                tri.addTriangle (x, bounds.getBottom() - 12.0f, x + 6.0f, bounds.getBottom() - 8.0f, x, bounds.getBottom() - 4.0f);
+            else
+                tri.addTriangle (x, bounds.getBottom() - 12.0f, x - 6.0f, bounds.getBottom() - 8.0f, x, bounds.getBottom() - 4.0f);
+            g.setColour ((p.kind == core::MixPointKind::entry ? Colours::success : Colours::error).withAlpha (static_cast<float> (0.4 + 0.6 * p.score)));
+            g.fillPath (tri);
+        }
     }
     g.setColour (Colours::warning);
     g.fillRect (xFor (markers.mainCue) - 0.5f, 0.0f, 1.5f, bounds.getHeight());

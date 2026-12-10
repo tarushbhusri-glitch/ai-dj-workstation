@@ -1,5 +1,6 @@
 #include "../audio/TestSignals.h"
 
+#include "aidj/control/AnalysisService.h"
 #include "aidj/control/DeckController.h"
 #include "aidj/control/LibraryScanner.h"
 
@@ -186,4 +187,85 @@ TEST_CASE ("Deck controller: cue, hot cues, beat loops, beat jump and sync use t
     deck.setTempoPercent (5.0);
     test::render (engine, 0.02, 48000.0);
     REQUIRE_THAT (engine.snapshot (0).tempoRatio, WithinAbs (1.05, 1e-9));
+}
+
+TEST_CASE ("Analysis service analyses an imported file and stores the beat grid", "[control][analysis]")
+{
+    Env env;
+    // 30 s click track at 125 BPM written to disk as a WAV.
+    const auto clicks = test::clickTrack (30.0, 125.0, 0.2);
+    auto file = env.music.getChildFile ("clicks.wav");
+    {
+        juce::WavAudioFormat wav;
+        auto stream = file.createOutputStream();
+        REQUIRE (stream != nullptr);
+        std::unique_ptr<juce::OutputStream> out (stream.release());
+        auto writer = wav.createWriterFor (out, juce::AudioFormatWriterOptions {}.withSampleRate (clicks->sampleRate)
+                                                    .withNumChannels (2).withBitsPerSample (16));
+        REQUIRE (writer != nullptr);
+        const float* chans[] = { clicks->left.data(), clicks->right.data() };
+        REQUIRE (writer->writeFromFloatArrays (chans, 2, static_cast<int> (clicks->numFrames)));
+    }
+
+    data::LibraryDatabase db (control::toStdPath (env.paths.databaseFile()));
+    control::LibraryScanner scanner (env.paths);
+    control::ScanReport report;
+    const auto id = scanner.importOne (db, file, report);
+    REQUIRE (id != 0);
+    REQUIRE (db.tracksNeedingAnalysis (0).size() == 1);
+
+    audio::TrackLoader loader;
+    double lastProgress = 0.0;
+    REQUIRE (control::AnalysisService::analyseTrack (db, loader, id, nullptr, [&] (double p) { lastProgress = p; }));
+    CHECK (lastProgress == 1.0);
+    const auto a = db.analysis (id);
+    REQUIRE (a.has_value());
+    CHECK (a->status == core::AnalysisStatus::done);
+    CHECK_THAT (a->bpm, WithinAbs (125.0, 0.05));
+    CHECK (a->modelVersions.find ("beats=") != std::string::npos);
+    // The library row shows the analysed BPM and the track leaves the queue.
+    CHECK_THAT (db.track (id)->bpm, WithinAbs (125.0, 0.05));
+    CHECK (db.tracksNeedingAnalysis (0).empty());
+
+    // Too-short files fail honestly instead of producing a made-up grid.
+    const auto shortFile = env.writeSine ("short.wav", 1.0);
+    const auto shortId = scanner.importOne (db, shortFile, report);
+    REQUIRE (shortId != 0);
+    CHECK_FALSE (control::AnalysisService::analyseTrack (db, loader, shortId));
+    CHECK (db.analysis (shortId).value_or (core::TrackAnalysis {}).status != core::AnalysisStatus::done);
+}
+
+TEST_CASE ("Beat-grid corrections on a deck are stored and survive reloading", "[control][analysis]")
+{
+    Env env;
+    data::LibraryDatabase db (control::toStdPath (env.paths.databaseFile()));
+    audio::AudioEngine engine;
+    engine.prepareToPlay (512, 44100.0);
+    control::TrackLoadService loader;
+    control::DeckController deck (0, engine, db, loader);
+
+    data::TrackRecord rec;
+    rec.filePath = env.music.getChildFile ("x.wav").getFullPathName().toStdString();
+    rec.durationSeconds = 30.0;
+    const auto id = db.upsertTrack (rec);
+    core::TrackAnalysis a;
+    a.status = core::AnalysisStatus::done;
+    a.bpm = 70.0;
+    a.beats = core::makeBeatGrid (70.0, 0.1, 30.0);
+    a.firstDownbeat = 0.1;
+    db.saveAnalysis (id, a);
+
+    REQUIRE (deck.loadDecoded (id, test::clickTrack (30.0, 140.0, 0.1)).isEmpty());
+    REQUIRE (deck.analysis() != nullptr);
+    CHECK_THAT (deck.bpm(), WithinAbs (70.0, 1e-9));
+    deck.scaleBpm (2.0);   // the user fixes a half-time detection
+    CHECK_THAT (deck.bpm(), WithinAbs (140.0, 1e-9));
+    deck.setDownbeatAt (0.53);   // nearest beat at 140 BPM from 0.1 is 0.5286
+    CHECK_THAT (deck.analysis()->firstDownbeat, WithinAbs (0.1 + 60.0 / 140.0, 1e-3));
+
+    // A fresh read from the database applies the stored correction.
+    const auto stored = db.analysis (id);
+    CHECK_THAT (stored->bpm, WithinAbs (140.0, 1e-9));
+    deck.resetGrid();
+    CHECK_THAT (deck.bpm(), WithinAbs (70.0, 1e-9));
 }

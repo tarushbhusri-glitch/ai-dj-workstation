@@ -75,6 +75,9 @@ DeckPanel::DeckPanel (control::DeckController& controller, audio::AudioEngine& a
                                                               &rangeBox, &tempoFader, &tempoCaption })
         addAndMakeVisible (c);
 
+    gridButton.setTooltip ("Beat grid: fix the BPM (half / double), set the first beat, or analyse again");
+    gridButton.onClick = [this] { showGridMenu(); };
+    addAndMakeVisible (gridButton);
     overview.setDeckColour (colour);
     overview.onSeek = [this] (double t) { deck.seek (t); };
 
@@ -165,6 +168,7 @@ DeckPanel::~DeckPanel() = default;
 void DeckPanel::load (std::int64_t trackId)
 {
     loading = true;
+    loadError.clear();
     statusLabel.setText ("Loading...", juce::dontSendNotification);
     juce::Component::SafePointer<DeckPanel> safe (this);
     deck.loadTrack (trackId, [safe] (const juce::String& error)
@@ -172,6 +176,7 @@ void DeckPanel::load (std::int64_t trackId)
         if (safe == nullptr)
             return;
         safe->loading = false;
+        safe->loadError = error;
         safe->statusLabel.setText (error, juce::dontSendNotification);
         if (error.isNotEmpty() && safe->onMessage)
             safe->onMessage (error);
@@ -179,9 +184,30 @@ void DeckPanel::load (std::int64_t trackId)
     });
 }
 
+void DeckPanel::showGridMenu()
+{
+    juce::PopupMenu m;
+    const bool hasGrid = deck.analysis() != nullptr && deck.analysis()->bpm > 0.0;
+    m.addSectionHeader (hasGrid ? "Beat grid: " + juce::String (deck.analysis()->bpm, 2) + " BPM" : "No beat grid yet");
+    m.addItem ("Halve BPM", hasGrid, false, [this] { deck.scaleBpm (0.5); });
+    m.addItem ("Double BPM", hasGrid, false, [this] { deck.scaleBpm (2.0); });
+    m.addItem ("Set bar start at the playhead", hasGrid, false, [this] { deck.setDownbeatAt (last.positionSeconds); });
+    m.addItem ("Move grid 10 ms earlier", hasGrid, false, [this] { deck.shiftGrid (-0.01); });
+    m.addItem ("Move grid 10 ms later", hasGrid, false, [this] { deck.shiftGrid (0.01); });
+    m.addItem ("Reset to the analysed grid", hasGrid, false, [this] { deck.resetGrid(); });
+    m.addSeparator();
+    m.addItem ("Analyse this track again", deck.trackId() != 0, false, [this]
+    {
+        if (onAnalyseRequest)
+            onAnalyseRequest (deck.trackId());
+    });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (gridButton));
+}
+
 void DeckPanel::trackChanged()
 {
     shownTrack = deck.trackId();
+    shownAnalysis = deck.analysis();
     const auto& rec = deck.track();
     if (rec.has_value())
     {
@@ -223,7 +249,7 @@ WaveformMarkers DeckPanel::markers (const audio::DeckSnapshot& s) const
 
 void DeckPanel::update (const audio::DeckSnapshot& s)
 {
-    if (deck.trackId() != shownTrack && ! deck.isLoading())
+    if ((deck.trackId() != shownTrack || deck.analysis() != shownAnalysis) && ! deck.isLoading())
         trackChanged();
     last = s;
 
@@ -251,10 +277,13 @@ void DeckPanel::update (const audio::DeckSnapshot& s)
 
     if (s.loaded)
     {
-        const auto bpm = s.effectiveBpm > 0.0 ? s.effectiveBpm : 0.0;
+        // The engine reports the live BPM; before it has processed the grid (or with no audio
+        // device running) fall back to the analysed BPM x the tempo fader.
+        const auto bpm = s.effectiveBpm > 0.0 ? s.effectiveBpm : deck.bpm() * s.effectiveRate;
+        const auto gridBpm = s.gridBpm > 0.0 ? s.gridBpm : deck.bpm();
         bpmLabel.setText (bpm > 0.0 ? juce::String (bpm, 1) : juce::String ("--.-"), juce::dontSendNotification);
         const auto pct = (s.effectiveRate - 1.0) * 100.0;
-        tempoLabel.setText ((pct >= 0 ? "+" : "") + juce::String (pct, 2) + "%  " + (s.gridBpm > 0 ? juce::String (s.gridBpm, 1) + " BPM" : juce::String ("BPM unknown")),
+        tempoLabel.setText ((pct >= 0 ? "+" : "") + juce::String (pct, 2) + "%  " + (gridBpm > 0 ? juce::String (gridBpm, 1) + " BPM" : juce::String ("BPM unknown")),
                             juce::dontSendNotification);
         timeLabel.setText (core::formatPlaybackTime (s.positionSeconds), juce::dontSendNotification);
         remainLabel.setText ("-" + core::formatPlaybackTime (std::max (0.0, s.lengthSeconds - s.positionSeconds)), juce::dontSendNotification);
@@ -269,8 +298,34 @@ void DeckPanel::update (const audio::DeckSnapshot& s)
         timeLabel.setText ({}, juce::dontSendNotification);
         remainLabel.setText ({}, juce::dontSendNotification);
     }
-    if (! loading && statusLabel.getText() == "Loading...")
-        statusLabel.setText ({}, juce::dontSendNotification);
+    if (! loading)
+    {
+        // Where we are in the song structure, e.g. "Drop · Breakdown in 8 bars".
+        juce::String where;
+        if (auto a = deck.analysis(); a != nullptr && s.loaded && ! a->sections.empty())
+        {
+            if (const auto* sec = a->sectionAt (s.positionSeconds))
+            {
+                where = core::displayName (sec->label);
+                const auto idx = static_cast<std::size_t> (sec - a->sections.data());
+                if (idx + 1 < a->sections.size() && a->bpm > 0.0)
+                {
+                    const auto barLen = 60.0 / a->bpm * a->beatsPerBar;
+                    const auto bars = static_cast<int> (std::ceil ((sec->end - s.positionSeconds) / barLen - 1.0e-3));
+                    where << juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) << core::displayName (a->sections[idx + 1].label)
+                          << " in " << bars << (bars == 1 ? " bar" : " bars");
+                }
+            }
+        }
+        else if (s.loaded && deck.analysis() == nullptr)
+        {
+            where = "Analysing...";
+        }
+        if (loadError.isNotEmpty())
+            where = loadError;
+        if (statusLabel.getText() != where)
+            statusLabel.setText (where, juce::dontSendNotification);
+    }
 
     if (! tempoFader.isMouseButtonDown())
     {
@@ -342,6 +397,7 @@ void DeckPanel::resized()
     auto times = area.removeFromTop (20);
     timeLabel.setBounds (times.removeFromLeft (120));
     remainLabel.setBounds (times.removeFromRight (120));
+    gridButton.setBounds (times.removeFromRight (48).reduced (2, 0));
     statusLabel.setBounds (times);
     area.removeFromTop (4);
     overview.setBounds (area.removeFromTop (std::max (36, area.getHeight() / 6)));

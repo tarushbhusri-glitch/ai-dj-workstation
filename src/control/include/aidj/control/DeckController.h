@@ -37,6 +37,16 @@ public:
     /** Re-reads analysis and cues from the database (after analysis finishes or the user edits the grid). */
     void refreshAnalysis();
 
+    //== Beat-grid corrections (spec 7.7: users can correct the analysis) ========
+    /** Multiplies the BPM (0.5 = halve, 2 = double) keeping the first downbeat. */
+    void scaleBpm (double factor);
+    /** Makes the beat nearest the playhead (or `time`) the first beat of a bar. */
+    void setDownbeatAt (double time);
+    /** Shifts the whole grid by `seconds`. */
+    void shiftGrid (double seconds);
+    /** Removes the user's grid correction (back to the analysed grid). */
+    void resetGrid();
+
     //== Transport ==============================================================
     void playPause();
     void play();

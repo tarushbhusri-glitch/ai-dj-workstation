@@ -63,7 +63,7 @@ private:
     std::unique_ptr<SettingsPage> settings;
     std::unique_ptr<PlaceholderPage> studio, history;
 
-    juce::Label statusLabel, deviceLabel, cpuLabel;
+    juce::Label statusLabel, analysisLabel, deviceLabel, cpuLabel;
     juce::uint32 statusTime = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)

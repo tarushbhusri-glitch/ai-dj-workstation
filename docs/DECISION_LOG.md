@@ -95,3 +95,15 @@ Left navigation with the seven pages from spec 12.2. Professional Decks: two scr
 on top, deck A | mixer | deck B, compact library underneath (the layout DJs know from Serato /
 rekordbox / Traktor, without copying any of them). Pages whose milestone is not built show an
 honest placeholder (spec Rule 8). Deck A teal, deck B amber everywhere.
+
+**D-020 (2026-12-10) - Milestone 2 analysis is classical DSP; neural models later behind the same API.**
+Tempo, grid, key, energy and structure are well served by DSP for electronic and pop music, run in
+~2 s per 4-minute track on a laptop CPU, are deterministic and need no model files. Beat This!
+(MIT) via ONNX Runtime remains the planned upgrade for difficult material (live drums, swing).
+Vocal detection and genre are where DSP is weakest: vocals are reported as a low-confidence estimate
+and genre is left empty rather than guessed (spec Rule 8).
+
+**D-021 (2026-12-10) - Tempo grid fitted on the eighth-note comb.**
+Fitting the beat-rate comb was biased when off-beat bass and hats partly cancel the kick in some
+sections but not others (found on the demo tracks: 126 BPM read as 125.44). The eighth-note comb
+adds all of them in phase; the beat phase is then chosen from kick-band onsets.

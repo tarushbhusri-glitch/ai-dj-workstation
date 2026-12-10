@@ -93,6 +93,7 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item build/windows/src/app/AiDjWorkstation_artefacts/Release/AiDjWorkstation.exe dist/
           Copy-Item build/windows/src/tools/Release/aidj_playcheck.exe dist/
+          Copy-Item build/windows/src/tools/Release/aidj_analyze.exe dist/
           Copy-Item tests/fixtures/sine_440hz_1s.mp3 dist/
           Copy-Item README.md dist/
           Copy-Item docs/DEPENDENCY_LICENCES.md dist/

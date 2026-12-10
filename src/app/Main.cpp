@@ -155,7 +155,9 @@ private:
         auto& main = window->content();
         auto& services = main.appServices();
         const bool loaded = services.engine().snapshot (0).loaded;
-        if (audioFile != juce::File() && ok && ! loaded && attempt < 50)
+        // Wait for the decode and (up to ~20 s) for the background analysis of the track.
+        const bool analysed = services.deck (0).analysis() != nullptr || services.analysis().completedThisSession() > 0;
+        if (audioFile != juce::File() && ok && (! loaded || ! analysed) && attempt < 200)
         {
             juce::Timer::callAfterDelay (100, [=, this] { waitForLoad (report, audioFile, ok, notes, attempt + 1); });
             return;

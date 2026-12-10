@@ -393,6 +393,12 @@ void TrackBrowser::showMenu (int row)
         });
     menu.addSubMenu ("Rating", ratingMenu);
     menu.addItem ("Edit track info...", [this, track] { editMetadata (track); });
+    menu.addItem ("Analyse again", [this, ids]
+    {
+        services.analysis().analyseNow (ids, true);
+        if (onMessage)
+            onMessage ("Queued " + juce::String (ids.size()) + " track(s) for analysis.");
+    });
     menu.addItem ("Show in Explorer", [path = track.filePath] { juce::File (utf8 (path)).revealToUser(); });
     menu.addSeparator();
     menu.addItem ("Remove from library", [this, ids]

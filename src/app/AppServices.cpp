@@ -8,8 +8,11 @@ struct AppServices::ScannerListener final : juce::ChangeListener
     explicit ScannerListener (AppServices& s) : owner (s) {}
     void changeListenerCallback (juce::ChangeBroadcaster*) override
     {
-        // The scanner broadcasts on progress and on completion; re-query either way (cheap).
+        // The scanner broadcasts on progress and on completion; re-query either way (cheap),
+        // and let the analysis queue pick up newly imported tracks.
         owner.libraryChanged();
+        if (! owner.libraryScanner->isBusy())
+            owner.analysisService->poke();
     }
     AppServices& owner;
 };
@@ -19,6 +22,14 @@ AppServices::AppServices (control::AppPaths paths, bool openAudio)
 {
     database = std::make_unique<data::LibraryDatabase> (control::toStdPath (appPaths.databaseFile()));
     libraryScanner = std::make_unique<control::LibraryScanner> (appPaths);
+    analysisService = std::make_unique<control::AnalysisService> (appPaths);
+    analysisService->onTrackAnalysed = [this] (std::int64_t id)
+    {
+        for (auto& d : decks)
+            if (d != nullptr && d->trackId() == id)
+                d->refreshAnalysis();
+        libraryChanged();
+    };
     for (int i = 0; i < kNumDecks; ++i)
         decks[static_cast<std::size_t> (i)] = std::make_unique<control::DeckController> (i, audioEngine, *database, trackLoader);
 
@@ -39,6 +50,7 @@ AppServices::AppServices (control::AppPaths paths, bool openAudio)
     }
 
     startTimerHz (10);   // garbage collection of retired tracks / scripts
+    analysisService->start();
 }
 
 AppServices::~AppServices()
@@ -52,6 +64,7 @@ AppServices::~AppServices()
         player.setSource (nullptr);
         deviceManager.closeAudioDevice();
     }
+    analysisService.reset();
     for (auto& d : decks)
         d.reset();
     libraryScanner.reset();
@@ -78,7 +91,10 @@ std::int64_t AppServices::importNow (const juce::File& file, juce::String* error
     if (id == 0 && error != nullptr)
         *error = report.errors.isEmpty() ? juce::String ("Could not import " + file.getFileName()) : report.errors[0];
     if (id != 0)
+    {
         libraryChanged();
+        analysisService->analyseNow ({ id }, false);
+    }
     return id;
 }
 

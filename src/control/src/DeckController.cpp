@@ -102,6 +102,57 @@ void DeckController::refreshAnalysis()
     sendBeatgrid();
 }
 
+void DeckController::scaleBpm (double factor)
+{
+    if (currentId == 0 || trackAnalysis == nullptr || trackAnalysis->bpm <= 0.0 || factor <= 0.0)
+        return;
+    auto c = db.correction (currentId);
+    c.bpm = trackAnalysis->bpm * factor;
+    c.firstDownbeat = trackAnalysis->firstDownbeat;
+    db.saveCorrection (currentId, c);
+    refreshAnalysis();
+}
+
+void DeckController::setDownbeatAt (double time)
+{
+    if (currentId == 0 || trackAnalysis == nullptr || trackAnalysis->bpm <= 0.0)
+        return;
+    auto c = db.correction (currentId);
+    c.bpm = trackAnalysis->bpm;
+    c.firstDownbeat = std::max (0.0, trackAnalysis->nearestBeat (time));
+    db.saveCorrection (currentId, c);
+    refreshAnalysis();
+}
+
+void DeckController::shiftGrid (double seconds)
+{
+    if (currentId == 0 || trackAnalysis == nullptr || trackAnalysis->bpm <= 0.0)
+        return;
+    auto c = db.correction (currentId);
+    c.bpm = trackAnalysis->bpm;
+    const auto bar = 60.0 / trackAnalysis->bpm * std::max (1, trackAnalysis->beatsPerBar);
+    auto anchor = trackAnalysis->firstDownbeat + seconds;
+    if (anchor < 0.0)
+        anchor += bar;
+    c.firstDownbeat = anchor;
+    db.saveCorrection (currentId, c);
+    refreshAnalysis();
+}
+
+void DeckController::resetGrid()
+{
+    if (currentId == 0)
+        return;
+    auto c = db.correction (currentId);
+    c.bpm.reset();
+    c.firstDownbeat.reset();
+    if (c.empty())
+        db.clearCorrection (currentId);
+    else
+        db.saveCorrection (currentId, c);
+    refreshAnalysis();
+}
+
 void DeckController::sendBeatgrid()
 {
     if (trackAnalysis && trackAnalysis->bpm > 0.0)

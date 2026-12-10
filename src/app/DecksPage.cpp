@@ -13,6 +13,7 @@ DecksPage::DecksPage (AppServices& s)
         panel->onTrackDropped = [this] (std::int64_t id, int deck) { if (onLoadRequest) onLoadRequest (id, deck); };
         panel->onFileDropped = [this] (const juce::File& f, int deck) { if (onFileDropped) onFileDropped (f, deck); };
         panel->onMessage = [this] (const juce::String& m) { if (onMessage) onMessage (m); };
+        panel->onAnalyseRequest = [this] (std::int64_t id) { services.analysis().analyseNow ({ id }, true); };
         addAndMakeVisible (*panel);
 
         auto& w = waves[static_cast<std::size_t> (i)];
