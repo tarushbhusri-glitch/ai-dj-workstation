@@ -59,3 +59,39 @@ Non-commercial weights (madmom, Essentia, likely Demucs) are reference-only unti
 **D-012 (2026-12-09) - JUCE licence decision is open.**
 Development under AGPLv3 terms is fine while the repo is private. Before distributing a closed-source
 build, buy the appropriate JUCE licence (or release under AGPLv3). Owner: product owner.
+
+**D-013 (2026-12-10) - Tracks are decoded fully into memory (supersedes D-009).**
+A DJ deck needs instant random access (hot cues, loops, scratch-like seeks, beat jump) and the
+analysis needs the whole signal anyway. Decoding happens on a `TrackLoadService` thread pool; the
+immutable `DecodedTrack` is shared by the engine, waveforms and analysis. Cost: ~10 MB per minute
+of stereo float audio; capped at 30 minutes per track. Removes the read-ahead lock from D-009.
+
+**D-014 (2026-12-10) - Signalsmith Stretch for key lock and key shift.**
+MIT, header-only, good quality at DJ ratios, cheap enough for two decks on an i3. Rubber Band
+rejected (GPL/commercial). Plain varispeed (Hermite) is used when key lock is off, which is what
+DJs expect and costs nothing.
+
+**D-015 (2026-12-10) - SQLite amalgamation vendored, not fetched.**
+One C file, no configure-time network access, exact bytes pinned in git. CI compares it with the
+official release. WAL mode so the UI, scanner and analysis threads each use their own connection.
+
+**D-016 (2026-12-10) - Automation scripts run on the audio thread.**
+The AI DJ (M3+) will submit a validated `AutomationScript` (timed commands + parameter ramps,
+anchored to deck positions). The engine executes it sample-accurately, so a stalled AI thread can
+never stall a transition. Touching a control the script is ramping cancels that ramp (manual
+takeover, spec 10.4).
+
+**D-017 (2026-12-10) - Own tag reader instead of TagLib.**
+ID3v1/v2.2-2.4, Vorbis comments (FLAC/Ogg/Opus), MP4 atoms, RIFF INFO and AIFF cover the import
+needs (title, artist, album, genre, BPM, key, artwork). Avoids an LGPL dependency. Files are opened
+read-only; tags are never written back (user edits live in the database).
+
+**D-018 (2026-12-10) - Windows Media Foundation for AAC/M4A.**
+Uses the decoder that ships with Windows, behind `audio::PlatformFormats`, so no AAC licence or
+extra DLL is needed. Non-Windows builds simply do not list .m4a/.aac as importable.
+
+**D-019 (2026-12-10) - UI pages and deck layout.**
+Left navigation with the seven pages from spec 12.2. Professional Decks: two scrolling waveforms
+on top, deck A | mixer | deck B, compact library underneath (the layout DJs know from Serato /
+rekordbox / Traktor, without copying any of them). Pages whose milestone is not built show an
+honest placeholder (spec Rule 8). Deck A teal, deck B amber everywhere.

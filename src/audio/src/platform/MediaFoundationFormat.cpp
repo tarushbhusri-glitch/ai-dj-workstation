@@ -75,7 +75,7 @@ public:
     {
         ScopedCom com;
         const auto path = file.getFullPathName();
-        if (FAILED (MFCreateSourceReaderFromURL (path.toWCharPointer(), nullptr, sourceReader.put())))
+        if (FAILED (MFCreateSourceReaderFromURL (path.toWideCharPointer(), nullptr, sourceReader.put())))
             return;
 
         // Only the first audio stream.

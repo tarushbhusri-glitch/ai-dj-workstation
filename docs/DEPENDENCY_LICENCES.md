@@ -13,6 +13,10 @@ it is needed (spec Rule 7).
 | - Opus (bundled) | bundled | BSD-3-Clause | Opus decoding | inside JUCE | attribution |
 | - JUCE MP3AudioFormat | bundled | JUCE licence | MP3 decoding | inside JUCE | MP3 patents have expired worldwide (2017) |
 | - HarfBuzz, other JUCE third-party code | bundled | MIT / various permissive | text rendering etc. | inside JUCE | see JUCE's `modules/*/` licence headers and `JUCE.spdx.json` |
+| Signalsmith Stretch | 1.4.0 (git tag) | MIT | Key lock / key shift (pitch-preserving time-stretch) | header-only, compiled in | keep MIT notice in the licence screen / installer |
+| Signalsmith Linear | 0.6.4 (git tag) | MIT | FFT used by Signalsmith Stretch | header-only, compiled in | keep MIT notice |
+| SQLite | 3.55.0 amalgamation, vendored in `third_party/sqlite` | Public domain | Music library database | static, compiled from source | none; CI compares the files with the official release |
+| Windows Media Foundation | OS component | Windows | AAC / M4A decoding (`MediaFoundationFormat`) | OS DLLs (mfplat, mfreadwrite) | none; uses the decoders shipped with Windows |
 | Catch2 | v3.16.1 | BSL-1.0 | Unit tests | test executables only, not shipped | none |
 | Windows Media Format SDK | OS component | Windows | WMA/MP3 via `JUCE_USE_WINDOWS_MEDIA_FORMAT` | OS DLL | none |
 
@@ -26,9 +30,7 @@ JUCE supports it), **LAME encoder** (not needed), JUCE web browser and CURL (not
 
 | Candidate | Licence | Use | Verdict |
 |---|---|---|---|
-| SQLite | Public domain | Library DB (M1) | Approved |
-| TagLib | LGPL-2.1 / MPL-1.1 | Tag + artwork reading (M1) | OK if dynamically linked (LGPL) or used under MPL |
-| Signalsmith Stretch | MIT | Pitch-preserving time-stretch (M1) | Preferred |
+| TagLib | LGPL-2.1 / MPL-1.1 | Tag + artwork reading | Not needed: our own `core::TagReader` (ID3v1/v2, Vorbis comments, FLAC, MP4, RIFF, AIFF) covers M1 |
 | Rubber Band | GPL-2.0 or commercial | Time-stretch alternative | Only with a purchased commercial licence |
 | SoundTouch | LGPL-2.1 | Time-stretch fallback | OK if dynamically linked; lower quality |
 | ONNX Runtime | MIT | AI inference (M2) | Approved |

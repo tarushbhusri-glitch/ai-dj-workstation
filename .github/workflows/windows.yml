@@ -37,7 +37,27 @@ jobs:
           cmake --version
           & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property catalog_productDisplayVersion
 
-      - name: Cache downloaded dependencies (JUCE, Catch2)
+      - name: Verify vendored SQLite against sqlite.org
+        shell: pwsh
+        run: |
+          $zip = "sqlite-amalgamation-3550000"
+          $ok = $false
+          foreach ($year in 2026, 2025) {
+            try {
+              Invoke-WebRequest -Uri "https://www.sqlite.org/$year/$zip.zip" -OutFile "$env:RUNNER_TEMP/sqlite.zip" -ErrorAction Stop
+              $ok = $true; break
+            } catch { Write-Host "Not found for $year" }
+          }
+          if (-not $ok) { Write-Warning "Could not download the official SQLite amalgamation; skipping the comparison."; exit 0 }
+          Expand-Archive "$env:RUNNER_TEMP/sqlite.zip" -DestinationPath "$env:RUNNER_TEMP/sqlite" -Force
+          foreach ($f in "sqlite3.c", "sqlite3.h") {
+            $official = (Get-FileHash "$env:RUNNER_TEMP/sqlite/$zip/$f" -Algorithm SHA256).Hash
+            $vendored = (Get-FileHash "third_party/sqlite/$f" -Algorithm SHA256).Hash
+            Write-Host "$f official=$official vendored=$vendored"
+            if ($official -ne $vendored) { throw "third_party/sqlite/$f differs from the official SQLite 3.55.0 release" }
+          }
+
+      - name: Cache downloaded dependencies (JUCE, Catch2, Signalsmith)
         uses: actions/cache@v6
         with:
           path: build/windows/_deps/*-src
@@ -52,11 +72,11 @@ jobs:
       - name: Unit and integration tests
         run: ctest --preset ${{ matrix.build }} --parallel 4
 
-      - name: GUI smoke test (launch app, load MP3, quit)
+      - name: GUI smoke test (launch app, import MP3 into a temporary library, load on deck A, play, quit)
         shell: pwsh
         run: |
           $exe = "build/windows/src/app/AiDjWorkstation_artefacts/Release/AiDjWorkstation.exe"
-          $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test', 'smoke-report.txt', 'tests/fixtures/sine_440hz_1s.mp3' -PassThru
+          $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test', 'smoke-report.txt', 'tests/fixtures/sine_440hz_1s.mp3', '--screenshots', 'screenshots' -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "App did not exit within 60 s" }
           Get-Content smoke-report.txt
           if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
@@ -75,8 +95,17 @@ jobs:
           Copy-Item build/windows/src/tools/Release/aidj_playcheck.exe dist/
           Copy-Item tests/fixtures/sine_440hz_1s.mp3 dist/
           Copy-Item README.md dist/
+          Copy-Item docs/DEPENDENCY_LICENCES.md dist/
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: dist/
+
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}-screenshots
+          path: screenshots/
+          if-no-files-found: ignore

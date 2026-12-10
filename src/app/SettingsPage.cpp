@@ -1,0 +1,189 @@
+#include "SettingsPage.h"
+
+namespace aidj::app
+{
+
+class SettingsPage::Content final : public juce::Component, private juce::ListBoxModel
+{
+public:
+    explicit Content (SettingsPage& p)
+        : page (p), services (p.services),
+          deviceSelector (services.devices(), 0, 0, 2, 4, false, false, true, false)
+    {
+        for (auto* l : { &audioHeading, &libraryHeading, &privacyHeading, &aboutHeading })
+        {
+            styleValue (*l, Fonts::title());
+            addAndMakeVisible (l);
+        }
+        audioHeading.setText ("Audio output", juce::dontSendNotification);
+        libraryHeading.setText ("Library", juce::dontSendNotification);
+        privacyHeading.setText ("Privacy and data", juce::dontSendNotification);
+        aboutHeading.setText ("About", juce::dontSendNotification);
+
+        styleValue (audioHelp, Fonts::small(), Colours::textMuted);
+        audioHelp.setText ("Choose Windows Audio (WASAPI) for low latency. Select a 4-output device to use "
+                           "outputs 3/4 as the headphone cue. A buffer of 256-512 samples suits most PCs.",
+                           juce::dontSendNotification);
+        addAndMakeVisible (audioHelp);
+        addAndMakeVisible (deviceSelector);
+        styleValue (deviceStatus, Fonts::small(), Colours::accent);
+        addAndMakeVisible (deviceStatus);
+
+        styleCaption (watchCaption);
+        watchCaption.setText ("WATCHED FOLDERS (new files are imported on Rescan and at start-up)", juce::dontSendNotification);
+        addAndMakeVisible (watchCaption);
+        watchList.setModel (this);
+        watchList.setRowHeight (26);
+        watchList.setColour (juce::ListBox::backgroundColourId, Colours::background);
+        addAndMakeVisible (watchList);
+        removeWatch.onClick = [this]
+        {
+            const auto row = watchList.getSelectedRow();
+            if (row >= 0 && row < static_cast<int> (folders.size()))
+            {
+                services.db().removeWatchFolder (folders[static_cast<std::size_t> (row)].id);
+                refresh();
+            }
+        };
+        addAndMakeVisible (removeWatch);
+
+        styleValue (dataInfo, Fonts::small(), Colours::textMuted);
+        addAndMakeVisible (dataInfo);
+        openData.onClick = [this] { services.paths().dataDir.revealToUser(); };
+        addAndMakeVisible (openData);
+
+        styleValue (privacyInfo, Fonts::small(), Colours::textMuted);
+        privacyInfo.setText ("Everything stays on this PC. The app makes no network connections and sends no "
+                             "diagnostics. Your audio files are only ever read, never modified.",
+                             juce::dontSendNotification);
+        addAndMakeVisible (privacyInfo);
+        deleteHistory.setColour (juce::TextButton::buttonColourId, Colours::error.withAlpha (0.3f));
+        deleteHistory.onClick = [this]
+        {
+            auto options = juce::MessageBoxOptions()
+                               .withIconType (juce::MessageBoxIconType::WarningIcon)
+                               .withTitle ("Delete listening history?")
+                               .withMessage ("This removes play history, DJ sessions, transitions and feedback. Your library, "
+                                             "playlists, cue points and analysis are kept. This cannot be undone.")
+                               .withButton ("Delete", 1)
+                               .withButton ("Cancel", 0);
+            juce::AlertWindow::showAsync (options, [this] (int result)
+            {
+                if (result == 1)
+                {
+                    services.db().deleteHistoryAndFeedback();
+                    services.libraryChanged();
+                    if (page.onMessage)
+                        page.onMessage ("Listening history and feedback deleted.");
+                }
+            });
+        };
+        addAndMakeVisible (deleteHistory);
+
+        styleValue (about, Fonts::small(), Colours::textMuted, juce::Justification::topLeft);
+        about.setText (juce::String ("AI DJ Workstation ") + JUCE_APPLICATION_VERSION_STRING
+                           + "\nOpen-source components: JUCE (AGPLv3), Signalsmith Stretch and Linear (MIT), "
+                             "SQLite (public domain), Catch2 (BSL-1.0, tests only). "
+                             "See DEPENDENCY_LICENCES.md in the installation folder.",
+                       juce::dontSendNotification);
+        addAndMakeVisible (about);
+        refresh();
+    }
+
+    void refresh()
+    {
+        folders = services.db().watchFolders();
+        watchList.updateContent();
+        watchList.repaint();
+        dataInfo.setText ("Library database: " + services.paths().databaseFile().getFullPathName(), juce::dontSendNotification);
+        deviceStatus.setText (services.audioError().isNotEmpty() ? services.audioError() : services.deviceSummary(),
+                              juce::dontSendNotification);
+        deviceStatus.setColour (juce::Label::textColourId, services.audioError().isNotEmpty() ? Colours::error : Colours::accent);
+    }
+
+    int getNumRows() override { return static_cast<int> (folders.size()); }
+    void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
+    {
+        if (row < 0 || row >= static_cast<int> (folders.size()))
+            return;
+        if (selected)
+            g.fillAll (Colours::accent.withAlpha (0.25f));
+        g.setColour (Colours::textPrimary);
+        g.setFont (Fonts::body());
+        const auto& f = folders[static_cast<std::size_t> (row)];
+        g.drawText (juce::String::fromUTF8 (f.path.c_str()), juce::Rectangle<int> (w, h).reduced (8, 0),
+                    juce::Justification::centredLeft, true);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (Spacing::outer);
+        audioHeading.setBounds (area.removeFromTop (30));
+        audioHelp.setBounds (area.removeFromTop (36));
+        deviceSelector.setBounds (area.removeFromTop (300).withWidth (std::min (area.getWidth(), 620)));
+        deviceStatus.setBounds (area.removeFromTop (22));
+        area.removeFromTop (24);
+        libraryHeading.setBounds (area.removeFromTop (30));
+        watchCaption.setBounds (area.removeFromTop (20));
+        auto watchArea = area.removeFromTop (120).withWidth (std::min (area.getWidth(), 720));
+        removeWatch.setBounds (watchArea.removeFromRight (120).removeFromTop (Spacing::controlHeight).withTrimmedLeft (8));
+        watchList.setBounds (watchArea);
+        area.removeFromTop (8);
+        auto dataRow = area.removeFromTop (Spacing::controlHeight);
+        openData.setBounds (dataRow.removeFromRight (160).withTrimmedLeft (8));
+        dataInfo.setBounds (dataRow);
+        area.removeFromTop (24);
+        privacyHeading.setBounds (area.removeFromTop (30));
+        privacyInfo.setBounds (area.removeFromTop (36));
+        deleteHistory.setBounds (area.removeFromTop (Spacing::controlHeight).withWidth (300));
+        area.removeFromTop (24);
+        aboutHeading.setBounds (area.removeFromTop (30));
+        about.setBounds (area.removeFromTop (60));
+    }
+
+    static constexpr int kHeight = 980;
+
+private:
+    SettingsPage& page;
+    AppServices& services;
+    juce::Label audioHeading, libraryHeading, privacyHeading, aboutHeading, audioHelp, deviceStatus, watchCaption,
+                dataInfo, privacyInfo, about;
+    juce::AudioDeviceSelectorComponent deviceSelector;
+    juce::ListBox watchList;
+    juce::TextButton removeWatch { "Stop watching" }, openData { "Open data folder" },
+                     deleteHistory { "Delete listening history and feedback" };
+    std::vector<data::WatchFolder> folders;
+};
+
+SettingsPage::SettingsPage (AppServices& s) : services (s)
+{
+    content = std::make_unique<Content> (*this);
+    viewport.setViewedComponent (content.get(), false);
+    viewport.setScrollBarsShown (true, false);
+    addAndMakeVisible (viewport);
+    services.devices().addChangeListener (this);
+}
+
+SettingsPage::~SettingsPage() { services.devices().removeChangeListener (this); }
+
+void SettingsPage::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    services.saveDeviceSettings();
+    content->refresh();
+}
+
+void SettingsPage::visibilityChanged()
+{
+    if (isVisible())
+        content->refresh();
+}
+
+void SettingsPage::paint (juce::Graphics& g) { g.fillAll (Colours::background); }
+
+void SettingsPage::resized()
+{
+    viewport.setBounds (getLocalBounds());
+    content->setSize (std::max (400, getWidth() - viewport.getScrollBarThickness()), Content::kHeight);
+}
+
+} // namespace aidj::app

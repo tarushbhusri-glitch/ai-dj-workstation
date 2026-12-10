@@ -1,0 +1,73 @@
+#pragma once
+// Owns the long-lived application services and wires them together:
+//   audio device -> AudioEngine (real-time)        [audio layer]
+//   LibraryDatabase (UI-thread connection)          [data layer]
+//   LibraryScanner, TrackLoadService, DeckControllers [DJ control layer]
+// The UI components receive a reference to this object and talk to the services; they never
+// touch audio buffers or the database from the audio thread.
+
+#include "aidj/audio/AudioEngine.h"
+#include "aidj/audio/DeviceSettings.h"
+#include "aidj/control/AppPaths.h"
+#include "aidj/control/DeckController.h"
+#include "aidj/control/LibraryScanner.h"
+#include "aidj/control/TrackLoadService.h"
+#include "aidj/data/LibraryDatabase.h"
+
+#include <juce_audio_utils/juce_audio_utils.h>
+
+#include <array>
+#include <memory>
+
+namespace aidj::app
+{
+
+class AppServices final : private juce::Timer, public juce::ChangeBroadcaster
+{
+public:
+    static constexpr int kNumDecks = 2;
+
+    /** Opens the database and audio device. `openAudio` = false keeps the engine without a device (tests). */
+    explicit AppServices (control::AppPaths paths, bool openAudio = true);
+    ~AppServices() override;
+
+    [[nodiscard]] const control::AppPaths& paths() const noexcept { return appPaths; }
+    [[nodiscard]] juce::AudioDeviceManager& devices() noexcept { return deviceManager; }
+    [[nodiscard]] audio::AudioEngine& engine() noexcept { return audioEngine; }
+    [[nodiscard]] data::LibraryDatabase& db() noexcept { return *database; }
+    [[nodiscard]] control::LibraryScanner& scanner() noexcept { return *libraryScanner; }
+    [[nodiscard]] control::TrackLoadService& loader() noexcept { return trackLoader; }
+    [[nodiscard]] control::DeckController& deck (int index) noexcept { return *decks[static_cast<std::size_t> (index)]; }
+
+    [[nodiscard]] const juce::String& audioError() const noexcept { return deviceError; }
+    [[nodiscard]] juce::String deviceSummary() { return audio::describeCurrentDevice (deviceManager); }
+    void saveDeviceSettings();
+
+    /** Bumped whenever the library content changes (scanner finished, edits); views re-query on change. */
+    [[nodiscard]] int libraryGeneration() const noexcept { return generation; }
+    void libraryChanged();
+
+    /** Imports a file synchronously on the calling (message) thread. Returns the track id or 0. */
+    std::int64_t importNow (const juce::File& file, juce::String* error = nullptr);
+
+private:
+    void timerCallback() override;
+
+    control::AppPaths appPaths;
+    juce::AudioDeviceManager deviceManager;
+    audio::AudioEngine audioEngine;
+    juce::AudioSourcePlayer player;
+    juce::String deviceError;
+
+    std::unique_ptr<data::LibraryDatabase> database;
+    control::TrackLoadService trackLoader;
+    std::unique_ptr<control::LibraryScanner> libraryScanner;
+    std::array<std::unique_ptr<control::DeckController>, kNumDecks> decks;
+
+    struct ScannerListener;
+    std::unique_ptr<ScannerListener> scannerListener;
+    int generation = 0;
+    bool audioOpen = false;
+};
+
+} // namespace aidj::app

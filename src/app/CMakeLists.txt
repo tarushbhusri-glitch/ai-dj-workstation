@@ -1,5 +1,5 @@
 # Desktop application (presentation layer). Owns UI only; all audio work is
-# delegated to aidj::audio through its command API.
+# delegated to aidj::audio / aidj::control through their command APIs.
 juce_add_gui_app(AiDjWorkstation
     PRODUCT_NAME "AI DJ Workstation"
     COMPANY_NAME "AI DJ Workstation Project"
@@ -8,11 +8,21 @@ juce_add_gui_app(AiDjWorkstation
     MICROPHONE_PERMISSION_ENABLED FALSE)
 
 target_sources(AiDjWorkstation PRIVATE
+    AppServices.cpp
+    DeckPanel.cpp
+    DecksPage.cpp
+    HomePage.cpp
+    LibraryPage.cpp
     Main.cpp
     MainComponent.cpp
-    Theme.cpp)
+    MixerPanel.cpp
+    SettingsPage.cpp
+    Theme.cpp
+    TrackBrowser.cpp
+    WaveformView.cpp
+    Widgets.cpp)
 
-target_link_libraries(AiDjWorkstation PRIVATE aidj::audio)
+target_link_libraries(AiDjWorkstation PRIVATE aidj::control aidj::audio aidj::data aidj::core)
 aidj_set_warnings(AiDjWorkstation)
 
 set_target_properties(AiDjWorkstation PROPERTIES OUTPUT_NAME "AiDjWorkstation")

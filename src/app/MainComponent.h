@@ -1,83 +1,70 @@
 #pragma once
-// Milestone 0 main screen: audio device selection + single-deck playback proof of concept.
-// This is the presentation layer: it sends commands to the AudioEngine and renders the
-// engine's published snapshots. It never touches audio buffers.
+// Application shell (spec 12.2): left navigation, the active page and a status bar.
+// Navigation: Home, Music Library, Playlists and Sets, AI DJ Studio, Professional Decks,
+// Session History, Settings.
 
-#include "Theme.h"
-
-#include "aidj/audio/AudioEngine.h"
-#include "aidj/audio/DeviceSettings.h"
-#include "aidj/audio/TrackLoader.h"
-
-#include <juce_audio_utils/juce_audio_utils.h>
+#include "AppServices.h"
+#include "DecksPage.h"
+#include "HomePage.h"
+#include "LibraryPage.h"
+#include "SettingsPage.h"
 
 namespace aidj::app
 {
 
-class LevelMeter final : public juce::Component
-{
-public:
-    void setLevel (float linearPeak);
-    void paint (juce::Graphics& g) override;
-
-private:
-    float displayed = 0.0f;
-};
-
 class MainComponent final : public juce::Component,
+                            public juce::DragAndDropContainer,
                             public juce::FileDragAndDropTarget,
-                            private juce::Timer,
-                            private juce::ChangeListener
+                            private juce::Timer
 {
 public:
-    MainComponent();
+    enum class Page { home, library, playlists, studio, decks, history, settings };
+
+    MainComponent (control::AppPaths paths, bool openAudio = true);
     ~MainComponent() override;
 
-    /** Loads a file onto deck A. Returns true on success; errors are shown in the status line. */
-    bool loadFile (const juce::File& file);
+    AppServices& appServices() noexcept { return *services; }
+    void showPage (Page page);
+    [[nodiscard]] Page currentPage() const noexcept { return page; }
 
-    /** Text summary used by --smoke-test. */
+    /** Imports `file` (if needed) and loads it onto `deck` (-1 = a free deck). Synchronous import, async decode. */
+    bool importAndLoad (const juce::File& file, int deck = -1);
+    /** Loads a library track onto a deck; refuses a deck that is playing. */
+    bool loadToDeck (std::int64_t trackId, int deck);
+
+    void setStatus (const juce::String& text, juce::Colour colour = Colours::textMuted);
     [[nodiscard]] juce::String describeState();
 
     void paint (juce::Graphics& g) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress& key) override;
-
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
 private:
     void timerCallback() override;
-    void changeListenerCallback (juce::ChangeBroadcaster* source) override;
-
-    void chooseFile();
-    void togglePlay();
-    void sendCommand (core::CommandType type, double value = 0.0);
-    void showAudioSettings();
-    void setStatus (const juce::String& text, juce::Colour colour);
-    void updateDeviceLabel();
-
-    static constexpr int deckIndex = 0;
 
     Theme theme;
+    std::unique_ptr<AppServices> services;
+    juce::TooltipWindow tooltips { this, 600 };
 
-    // Declaration order matters for destruction: the read-ahead thread must outlive the
-    // engine, and the engine must outlive the player/device callback (removed in the destructor).
-    juce::AudioDeviceManager deviceManager;
-    juce::TimeSliceThread readAheadThread { "Audio read-ahead" };
-    audio::TrackLoader loader;
-    audio::AudioEngine engine;
-    juce::AudioSourcePlayer player;
+    struct NavItem
+    {
+        Page page;
+        juce::String label;
+        std::unique_ptr<juce::TextButton> button;
+    };
+    std::vector<NavItem> nav;
+    Page page = Page::home;
 
-    juce::Label titleLabel, deviceLabel, trackLabel, trackDetailsLabel, timeLabel, gainLabel, statusLabel;
-    juce::TextButton loadButton { "Load track..." }, playButton { "Play" }, stopButton { "Stop" },
-                     settingsButton { "Audio settings" };
-    juce::Slider positionSlider, gainSlider;
-    LevelMeter meter;
+    std::unique_ptr<HomePage> home;
+    std::unique_ptr<LibraryPage> library;
+    std::unique_ptr<DecksPage> decksPage;
+    std::unique_ptr<SettingsPage> settings;
+    std::unique_ptr<PlaceholderPage> studio, history;
 
-    std::unique_ptr<juce::FileChooser> chooser;
-    juce::Component::SafePointer<juce::DialogWindow> settingsWindow;
-    bool userIsDraggingPosition = false;
+    juce::Label statusLabel, deviceLabel, cpuLabel;
+    juce::uint32 statusTime = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };
