@@ -9,15 +9,15 @@ namespace aidj::core
 namespace
 {
 constexpr std::array<FormatInfo, 9> formats { {
-    { ".wav",  "WAV (PCM)",            true  },
-    { ".aif",  "AIFF",                 true  },
-    { ".aiff", "AIFF",                 true  },
-    { ".flac", "FLAC",                 true  },
-    { ".ogg",  "Ogg Vorbis",           true  },
-    { ".mp3",  "MP3",                  true  },
-    { ".opus", "Opus",                 true  },
-    { ".m4a",  "AAC / M4A",            false },  // needs a Media Foundation adapter (Milestone 1)
-    { ".aac",  "AAC (ADTS)",           false },
+    { ".wav",  "WAV (PCM)",            true,  false },
+    { ".aif",  "AIFF",                 true,  false },
+    { ".aiff", "AIFF",                 true,  false },
+    { ".flac", "FLAC",                 true,  false },
+    { ".ogg",  "Ogg Vorbis",           true,  false },
+    { ".mp3",  "MP3",                  true,  false },
+    { ".opus", "Opus",                 true,  false },
+    { ".m4a",  "AAC / M4A",            false, true },   // Windows Media Foundation adapter
+    { ".aac",  "AAC (ADTS)",           false, true },
 } };
 } // namespace
 
@@ -37,6 +37,21 @@ std::string normaliseExtension (std::string_view extension)
     return result;
 }
 
+bool isKnownExtension (std::string_view extension) noexcept
+{
+    try
+    {
+        const auto normalised = normaliseExtension (extension);
+        for (const auto& f : formats)
+            if (f.extension == normalised)
+                return true;
+    }
+    catch (...)
+    {
+    }
+    return false;
+}
+
 bool isSupportedExtension (std::string_view extension) noexcept
 {
     try
@@ -44,7 +59,7 @@ bool isSupportedExtension (std::string_view extension) noexcept
         const auto normalised = normaliseExtension (extension);
         for (const auto& f : formats)
             if (f.extension == normalised)
-                return f.supportedInMilestone0;
+                return f.builtInDecoder;
     }
     catch (...)
     {

@@ -37,7 +37,27 @@ jobs:
           cmake --version
           & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property catalog_productDisplayVersion
 
-      - name: Cache downloaded dependencies (JUCE, Catch2)
+      - name: Verify vendored SQLite against sqlite.org
+        shell: pwsh
+        run: |
+          $zip = "sqlite-amalgamation-3550000"
+          $ok = $false
+          foreach ($year in 2026, 2025) {
+            try {
+              Invoke-WebRequest -Uri "https://www.sqlite.org/$year/$zip.zip" -OutFile "$env:RUNNER_TEMP/sqlite.zip" -ErrorAction Stop
+              $ok = $true; break
+            } catch { Write-Host "Not found for $year" }
+          }
+          if (-not $ok) { Write-Warning "Could not download the official SQLite amalgamation; skipping the comparison."; exit 0 }
+          Expand-Archive "$env:RUNNER_TEMP/sqlite.zip" -DestinationPath "$env:RUNNER_TEMP/sqlite" -Force
+          foreach ($f in "sqlite3.c", "sqlite3.h") {
+            $official = (Get-FileHash "$env:RUNNER_TEMP/sqlite/$zip/$f" -Algorithm SHA256).Hash
+            $vendored = (Get-FileHash "third_party/sqlite/$f" -Algorithm SHA256).Hash
+            Write-Host "$f official=$official vendored=$vendored"
+            if ($official -ne $vendored) { throw "third_party/sqlite/$f differs from the official SQLite 3.55.0 release" }
+          }
+
+      - name: Cache downloaded dependencies (JUCE, Catch2, Signalsmith)
         uses: actions/cache@v6
         with:
           path: build/windows/_deps/*-src
@@ -52,14 +72,36 @@ jobs:
       - name: Unit and integration tests
         run: ctest --preset ${{ matrix.build }} --parallel 4
 
-      - name: GUI smoke test (launch app, load MP3, quit)
+      - name: GUI smoke test (launch app, import MP3 into a temporary library, load on deck A, play, quit)
         shell: pwsh
         run: |
           $exe = "build/windows/src/app/AiDjWorkstation_artefacts/Release/AiDjWorkstation.exe"
-          $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test', 'smoke-report.txt', 'tests/fixtures/sine_440hz_1s.mp3' -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "App did not exit within 60 s" }
+          $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test', 'smoke-report.txt', 'tests/fixtures/sine_440hz_1s.mp3', '--screenshots', 'screenshots' -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "App did not exit within 120 s" }
           Get-Content smoke-report.txt
           if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
+
+      - name: Live online music check (real Audius search, stream, decode and deck load; informational)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          & build/windows/tests/Release/aidj_control_tests.exe "[.live]"
+          $liveTests = $LASTEXITCODE
+          $env:AIDJ_SMOKE_ONLINE = "1"
+          $exe = "build/windows/src/app/AiDjWorkstation_artefacts/Release/AiDjWorkstation.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test', 'online-report.txt', '--screenshots', 'screenshots-online' -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw "App did not exit within 240 s" }
+          Get-Content online-report.txt
+          if (Test-Path screenshots-online/online-live.png) { Copy-Item screenshots-online/online-live.png screenshots/ }
+          if ($liveTests -ne 0) { throw "Live Audius tests failed" }
+          if (-not (Select-String -Path online-report.txt -Pattern 'online=PASS' -Quiet)) { throw "Live Audius stream into the app failed" }
+
+      - name: Autopilot demo set (AI DJ mixes 4 synthetic tracks offline; must stay on the beat)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force autopilot-demo | Out-Null
+          & build/windows/src/tools/Release/aidj_automix.exe --demo 4 --minutes 14 --request "house, build up, long blends" --out autopilot-demo/autopilot-demo-mix.wav | Tee-Object autopilot-demo/autopilot-report.txt
+          if ($LASTEXITCODE -ne 0) { throw "Autopilot demo failed" }
 
       - name: Device discovery report
         shell: pwsh
@@ -73,10 +115,75 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item build/windows/src/app/AiDjWorkstation_artefacts/Release/AiDjWorkstation.exe dist/
           Copy-Item build/windows/src/tools/Release/aidj_playcheck.exe dist/
+          Copy-Item build/windows/src/tools/Release/aidj_analyze.exe dist/
+          Copy-Item build/windows/src/tools/Release/aidj_automix.exe dist/
           Copy-Item tests/fixtures/sine_440hz_1s.mp3 dist/
           Copy-Item README.md dist/
+          Copy-Item docs/USER_GUIDE.md dist/
+          Copy-Item docs/DEPENDENCY_LICENCES.md dist/
+          Copy-Item installer/LICENSE.txt dist/
+          # Quote -D arguments: PowerShell splits unquoted ones at the dot.
+          cmake "-DDEPS=build/windows/_deps" "-DSOURCE=$PWD" "-DOUT=dist/THIRD_PARTY_NOTICES.txt" -P cmake/ThirdPartyNotices.cmake
+          if ($LASTEXITCODE -ne 0) { throw "Could not write the third-party notices" }
+
+      - name: Build the installer (Inno Setup)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "Could not install Inno Setup" }
+          }
+          $version = (Select-String -Path CMakeLists.txt -Pattern '^\s+VERSION (\d+\.\d+\.\d+)$').Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$version" "/DSourceDir=..\dist" installer\AiDjWorkstation.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          Get-ChildItem installer-output
+
+      - name: Installer test (silent install, run the installed app, silent uninstall)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem installer-output/*.exe | Select-Object -First 1
+          $dir = "$env:RUNNER_TEMP\AiDjInstallTest"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER', "/DIR=$dir", '/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode)" }
+          foreach ($f in 'AiDjWorkstation.exe', 'tools\aidj_automix.exe', 'THIRD_PARTY_NOTICES.txt', 'USER_GUIDE.md', 'unins000.exe') {
+            if (-not (Test-Path "$dir\$f")) { throw "Installed file missing: $f" }
+          }
+          $app = Start-Process -FilePath "$dir\AiDjWorkstation.exe" -ArgumentList '--smoke-test', "$env:RUNNER_TEMP\installed-smoke.txt" -PassThru
+          if (-not $app.WaitForExit(120000)) { $app.Kill(); throw "Installed app did not exit within 120 s" }
+          Get-Content "$env:RUNNER_TEMP\installed-smoke.txt"
+          if ($app.ExitCode -ne 0) { throw "Installed app smoke test failed" }
+          $u = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          Start-Sleep -Seconds 3
+          if (Test-Path "$dir\AiDjWorkstation.exe") { throw "Uninstall left the program behind" }
+          Write-Host "Installer test passed"
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: dist/
+
+      - name: Upload installer
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: AiDjWorkstation-setup
+          path: installer-output/
+
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}-screenshots
+          path: screenshots/
+          if-no-files-found: ignore
+
+      - name: Upload Autopilot demo mix
+        if: always() && matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: AiDjWorkstation-autopilot-demo-mix
+          path: autopilot-demo/
+          if-no-files-found: ignore

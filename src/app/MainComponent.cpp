@@ -1,350 +1,366 @@
 #include "MainComponent.h"
 
-#include "aidj/core/TimeFormat.h"
+#include "OnlineServices.h"
 
 namespace aidj::app
 {
 
 namespace
 {
-audio::AudioEngine::Options makeEngineOptions (juce::TimeSliceThread& thread)
-{
-    audio::AudioEngine::Options options;
-    options.numDecks = 2;               // engine is two-deck ready; UI shows deck A in Milestone 0
-    options.readAheadThread = &thread;  // disk I/O happens here, never on the audio thread
-    options.readAheadSamples = 48000 * 4;
-    return options;
-}
-
-void styleLabel (juce::Label& label, float size, juce::Colour colour, bool bold = false)
-{
-    label.setFont (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
-    label.setColour (juce::Label::textColourId, colour);
-    label.setMinimumHorizontalScale (0.7f);
-}
+constexpr int kNavWidth = 196;
+constexpr int kStatusHeight = 26;
 } // namespace
 
-//==============================================================================
-void LevelMeter::setLevel (float linearPeak)
-{
-    // Instant attack, ~300 ms release at 30 fps.
-    displayed = std::max (linearPeak, displayed * 0.85f);
-    repaint();
-}
-
-void LevelMeter::paint (juce::Graphics& g)
-{
-    auto bounds = getLocalBounds().toFloat();
-    g.setColour (Colours::panelBorder);
-    g.fillRoundedRectangle (bounds, 3.0f);
-
-    // Map -60..0 dBFS to the meter width.
-    const auto db = core::gainToDecibels (displayed, -60.0);
-    const auto proportion = static_cast<float> ((db + 60.0) / 60.0);
-    const auto fill = bounds.withWidth (bounds.getWidth() * juce::jlimit (0.0f, 1.0f, proportion));
-
-    g.setColour (displayed >= 0.99f ? Colours::error : Colours::accent);
-    g.fillRoundedRectangle (fill, 3.0f);
-}
-
-//==============================================================================
-MainComponent::MainComponent()
-    : engine (makeEngineOptions (readAheadThread))
+MainComponent::MainComponent (control::AppPaths paths, bool openAudio)
 {
     setLookAndFeel (&theme);
+    juce::LookAndFeel::setDefaultLookAndFeel (&theme);
     setWantsKeyboardFocus (true);
 
-    readAheadThread.startThread (juce::Thread::Priority::high);
+    services = std::make_unique<AppServices> (std::move (paths), openAudio);
 
-    styleLabel (titleLabel, 20.0f, Colours::textPrimary, true);
-    titleLabel.setText ("AI DJ Workstation", juce::dontSendNotification);
-    styleLabel (deviceLabel, 13.0f, Colours::textMuted);
-    deviceLabel.setJustificationType (juce::Justification::centredRight);
-    styleLabel (trackLabel, 18.0f, Colours::textPrimary, true);
-    trackLabel.setText ("No track loaded", juce::dontSendNotification);
-    styleLabel (trackDetailsLabel, 13.0f, Colours::textMuted);
-    trackDetailsLabel.setText ("Drop an audio file here or choose \"Load track...\"", juce::dontSendNotification);
-    styleLabel (timeLabel, 15.0f, Colours::textPrimary);
-    timeLabel.setJustificationType (juce::Justification::centredRight);
-    styleLabel (gainLabel, 13.0f, Colours::textMuted);
-    gainLabel.setText ("Gain", juce::dontSendNotification);
-    styleLabel (statusLabel, 13.0f, Colours::textMuted);
-
-    for (auto* c : std::initializer_list<juce::Component*> { &titleLabel, &deviceLabel, &trackLabel, &trackDetailsLabel,
-                                                              &timeLabel, &gainLabel, &statusLabel, &loadButton,
-                                                              &playButton, &stopButton, &settingsButton,
-                                                              &positionSlider, &gainSlider, &meter })
-        addAndMakeVisible (c);
-
-    loadButton.onClick = [this] { chooseFile(); };
-    playButton.onClick = [this] { togglePlay(); };
-    stopButton.onClick = [this] { sendCommand (core::CommandType::stop); };
-    settingsButton.onClick = [this] { showAudioSettings(); };
-    playButton.setColour (juce::TextButton::buttonColourId, Colours::accent.darker (0.4f));
-
-    positionSlider.setSliderStyle (juce::Slider::LinearBar);
-    positionSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    positionSlider.setRange (0.0, 1.0);
-    positionSlider.setEnabled (false);
-    positionSlider.onDragStart = [this] { userIsDraggingPosition = true; };
-    positionSlider.onDragEnd = [this]
-    {
-        userIsDraggingPosition = false;
-        sendCommand (core::CommandType::seek, positionSlider.getValue());
+    home = std::make_unique<HomePage> (*services);
+    library = std::make_unique<LibraryPage> (*services);
+    decksPage = std::make_unique<DecksPage> (*services);
+    settings = std::make_unique<SettingsPage> (*services);
+    studio = std::make_unique<StudioPage> (*services);
+    studio->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
+    planner = std::make_unique<SetPlannerPage> (*services);
+    planner->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
+    planner->onPlayed = [this] { showPage (Page::studio); };
+    history = std::make_unique<HistoryPage> (*services);
+    onlineMusic = std::make_unique<OnlinePage> (*services);
+    onlineMusic->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
+    onlineMusic->onLoadRequest = [this] (std::int64_t id, int deck) { loadToDeck (id, deck); };
+    onlineMusic->onOpenSettings = [this] { showPage (Page::settings); settings->showMusicSources(); };
+    history->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
+    history->onReuseRequest = [this] (const juce::String& request) {
+        studio->setRequest (request);
+        showPage (Page::studio);
+        setStatus ("The request is in the AI DJ Studio: press Start to play it again", Colours::ai);
     };
 
-    gainSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-    gainSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 20);
-    gainSlider.setRange (-40.0, 6.0, 0.1);
-    gainSlider.setValue (0.0, juce::dontSendNotification);
-    gainSlider.setTextValueSuffix (" dB");
-    gainSlider.setDoubleClickReturnValue (true, 0.0);
-    gainSlider.onValueChange = [this]
-    {
-        const auto db = gainSlider.getValue();
-        sendCommand (core::CommandType::setGain, db <= -40.0 ? 0.0 : core::decibelsToGain (db));
+    auto loadHandler = [this] (std::int64_t id, int deck) { loadToDeck (id, deck); };
+    auto messageHandler = [this] (const juce::String& m) { setStatus (m); };
+    library->onLoadRequest = loadHandler;
+    library->onMessage = messageHandler;
+    decksPage->onLoadRequest = loadHandler;
+    decksPage->onMessage = messageHandler;
+    decksPage->onFileDropped = [this] (const juce::File& f, int deck) { importAndLoad (f, deck); };
+    settings->onMessage = messageHandler;
+    home->onImport = [this] { showPage (Page::library); library->chooseFolderToImport(); };
+    home->onOpenDecks = [this] { showPage (Page::decks); };
+    home->onOpenLibrary = [this] { showPage (Page::library); };
+    home->onOpenStudio = [this] { showPage (Page::studio); };
+    home->onStartMixing = [this] (const juce::String& request) {
+        showPage (Page::studio);
+        const auto text = request.isNotEmpty() ? request
+                        : services->lastRequest().isNotEmpty() ? services->lastRequest()
+                                                               : juce::String ("1 hour, build to a peak and then ease off, long blends");
+        const auto error = services->startAi (control::DjMode::autopilot, text);
+        setStatus (error.isEmpty() ? juce::String ("Autopilot started: ") + text : error, error.isEmpty() ? Colours::ai : Colours::warning);
     };
+    services->addChangeListener (this);
+    applyInterfaceLevel();
 
-    // Audio device: restore the user's last choice, fall back to the system default.
-    const auto saved = audio::loadDeviceState (audio::defaultDeviceSettingsFile());
-    const auto error = audio::initialiseAudioDevices (deviceManager, saved.get());
-    player.setSource (&engine);
-    deviceManager.addAudioCallback (&player);
-    deviceManager.addChangeListener (this);
+    for (auto* c : std::initializer_list<juce::Component*> { home.get(), library.get(), decksPage.get(), settings.get(),
+                                                              studio.get(), history.get(), planner.get(), onlineMusic.get() })
+        addChildComponent (c);
 
-    if (error.isNotEmpty())
-        setStatus ("Audio device problem: " + error + ". Open Audio settings to choose a device.", Colours::warning);
-    else
-        setStatus ("Ready. Formats: " + loader.registeredFormatNames().joinIntoString (", "), Colours::textMuted);
+    const std::pair<Page, const char*> items[] = { { Page::home, "Home" },
+                                                   { Page::library, "Music Library" },
+                                                   { Page::online, "Online Music" },
+                                                   { Page::playlists, "Playlists and Sets" },
+                                                   { Page::studio, "AI DJ Studio" },
+                                                   { Page::decks, "Professional Decks" },
+                                                   { Page::history, "Session History" },
+                                                   { Page::settings, "Settings" } };
+    int key = 1;
+    for (const auto& [p, label] : items)
+    {
+        NavItem item { p, label, std::make_unique<juce::TextButton> (label) };
+        item.button->setClickingTogglesState (false);
+        item.button->setTooltip (juce::String (label) + " (F" + juce::String (key++) + ")");
+        item.button->onClick = [this, p] { showPage (p); };
+        item.button->setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
+        item.button->setColour (juce::TextButton::buttonOnColourId, Colours::accent.withAlpha (0.22f));
+        item.button->setColour (juce::TextButton::textColourOnId, Colours::textPrimary);
+        item.button->setColour (juce::TextButton::textColourOffId, Colours::textMuted);
+        addAndMakeVisible (*item.button);
+        nav.push_back (std::move (item));
+    }
 
-    updateDeviceLabel();
-    setSize (900, 420);
-    startTimerHz (30);
+    styleValue (statusLabel, Fonts::small(), Colours::textMuted);
+    styleValue (deviceLabel, Fonts::small(), Colours::textMuted, juce::Justification::centredRight);
+    styleValue (cpuLabel, Fonts::small(), Colours::textMuted, juce::Justification::centredRight);
+    addAndMakeVisible (statusLabel);
+    addAndMakeVisible (deviceLabel);
+    addAndMakeVisible (cpuLabel);
+    styleValue (analysisLabel, Fonts::small(), Colours::ai, juce::Justification::centredRight);
+    addAndMakeVisible (analysisLabel);
+    styleValue (modeLabel, Fonts::label(), Colours::textMuted, juce::Justification::centredLeft);
+    modeLabel.setTooltip ("AI mode. Switch on the Professional Decks or AI DJ Studio page. Shift+Esc = emergency stop.");
+    addAndMakeVisible (modeLabel);
+
+    if (services->audioError().isNotEmpty())
+        setStatus ("Audio device problem: " + services->audioError() + ". Choose a device in Settings.", Colours::error);
+
+    // Pick up new files in watched folders and notice moved / missing files.
+    if (openAudio && ! services->db().watchFolders().empty())
+        services->scanner().rescanAll();
+
+    showPage (services->db().trackCount() == 0 ? Page::home : Page::decks);
+    setSize (1440, 900);
+    startTimerHz (2);
 }
 
 MainComponent::~MainComponent()
 {
     stopTimer();
-    deviceManager.removeChangeListener (this);
-    deviceManager.removeAudioCallback (&player);
-    player.setSource (nullptr);
-
-    if (settingsWindow != nullptr)
-        delete settingsWindow.getComponent();
-
-    readAheadThread.stopThread (2000);
+    services->removeChangeListener (this);
+    home.reset();
+    library.reset();
+    decksPage.reset();
+    settings.reset();
+    studio.reset();
+    history.reset();
+    planner.reset();
+    onlineMusic.reset();
+    services.reset();
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
 }
 
-//==============================================================================
-bool MainComponent::loadFile (const juce::File& file)
+void MainComponent::showPage (Page p)
 {
-    auto opened = loader.open (file);
-    if (! opened.ok())
+    page = p;
+    for (auto& item : nav)
+        item.button->setToggleState (item.page == p, juce::dontSendNotification);
+    home->setVisible (p == Page::home);
+    library->setVisible (p == Page::library);
+    planner->setVisible (p == Page::playlists);
+    decksPage->setVisible (p == Page::decks);
+    settings->setVisible (p == Page::settings);
+    studio->setVisible (p == Page::studio);
+    history->setVisible (p == Page::history);
+    onlineMusic->setVisible (p == Page::online);
+}
+
+bool MainComponent::loadToDeck (std::int64_t trackId, int deck)
+{
+    auto& engine = services->engine();
+    if (deck < 0)
     {
-        setStatus (opened.error, Colours::error);
+        const auto a = engine.snapshot (0), b = engine.snapshot (1);
+        deck = ! a.playing ? (a.loaded && ! b.playing && ! b.loaded ? 1 : 0) : (! b.playing ? 1 : -1);
+        if (deck < 0)
+        {
+            setStatus ("Both decks are playing. Pause one before loading a new track.", Colours::warning);
+            return false;
+        }
+    }
+    if (engine.snapshot (deck).playing)
+    {
+        setStatus (juce::String ("Deck ") + (deck == 0 ? "A" : "B") + " is playing. Pause it before loading a new track.",
+                   Colours::warning);
         return false;
     }
-
-    const auto info = opened.info;
-    if (const auto err = engine.loadTrack (deckIndex, std::move (opened)); err != core::CommandError::none)
-    {
-        setStatus (juce::String (core::toString (err).data()), Colours::error);
-        return false;
-    }
-
-    trackLabel.setText (info.file.getFileNameWithoutExtension(), juce::dontSendNotification);
-    trackDetailsLabel.setText (info.formatName + "  |  " + juce::String (info.sampleRate, 0) + " Hz  |  "
-                                   + juce::String (info.numChannels) + " ch  |  "
-                                   + juce::String (core::formatPlaybackTime (info.lengthSeconds())),
-                               juce::dontSendNotification);
-    positionSlider.setRange (0.0, std::max (0.001, info.lengthSeconds()));
-    positionSlider.setValue (0.0, juce::dontSendNotification);
-    positionSlider.setEnabled (true);
-    setStatus ("Loaded " + info.file.getFileName(), Colours::textMuted);
+    decksPage->deckPanel (deck).load (trackId);
+    if (auto t = services->db().track (trackId))
+        setStatus (juce::String ("Loading \"") + juce::String::fromUTF8 (t->displayTitle().c_str()) + "\" on deck "
+                   + (deck == 0 ? "A" : "B"));
     return true;
 }
 
-juce::String MainComponent::describeState()
+bool MainComponent::importAndLoad (const juce::File& file, int deck)
 {
-    const auto s = engine.snapshot (deckIndex);
-    juce::StringArray lines;
-    lines.add ("device=" + audio::describeCurrentDevice (deviceManager));
-    lines.add ("formats=" + loader.registeredFormatNames().joinIntoString (","));
-    lines.add ("deckA.loaded=" + juce::String (s.loaded ? "true" : "false"));
-    lines.add ("deckA.track=" + s.trackName);
-    lines.add ("deckA.length=" + juce::String (s.lengthSeconds, 3));
-    lines.add ("status=" + statusLabel.getText());
-    return lines.joinIntoString ("\n");
-}
-
-void MainComponent::chooseFile()
-{
-    chooser = std::make_unique<juce::FileChooser> ("Choose an audio file",
-                                                   juce::File::getSpecialLocation (juce::File::userMusicDirectory),
-                                                   loader.fileWildcard());
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
-                          {
-                              if (const auto f = fc.getResult(); f != juce::File())
-                                  loadFile (f);
-                          });
-}
-
-void MainComponent::togglePlay()
-{
-    const auto s = engine.snapshot (deckIndex);
-    sendCommand (s.playing ? core::CommandType::pause : core::CommandType::play);
-}
-
-void MainComponent::sendCommand (core::CommandType type, double value)
-{
-    const auto err = engine.post ({ type, deckIndex, value });
-    if (err == core::CommandError::notLoaded && (type == core::CommandType::setGain))
-        return;
-    if (err != core::CommandError::none)
-        setStatus (juce::String (core::toString (err).data()), Colours::warning);
-}
-
-void MainComponent::showAudioSettings()
-{
-    if (settingsWindow != nullptr)
+    juce::String error;
+    const auto id = services->importNow (file, &error);
+    if (id == 0)
     {
-        settingsWindow->toFront (true);
-        return;
+        setStatus (error, Colours::error);
+        return false;
     }
-
-    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (deviceManager, 0, 0, 2, 2,
-                                                                          false, false, true, false);
-    selector->setSize (520, 360);
-
-    juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned (selector.release());
-    options.dialogTitle = "Audio settings";
-    options.dialogBackgroundColour = Colours::panel;
-    options.escapeKeyTriggersCloseButton = true;
-    options.useNativeTitleBar = true;
-    options.resizable = false;
-    options.componentToCentreAround = this;
-    settingsWindow = options.launchAsync();
+    return loadToDeck (id, deck);
 }
 
 void MainComponent::setStatus (const juce::String& text, juce::Colour colour)
 {
     statusLabel.setText (text, juce::dontSendNotification);
     statusLabel.setColour (juce::Label::textColourId, colour);
+    statusTime = juce::Time::getMillisecondCounter();
 }
 
-void MainComponent::updateDeviceLabel()
+juce::String MainComponent::describeState()
 {
-    deviceLabel.setText (audio::describeCurrentDevice (deviceManager), juce::dontSendNotification);
+    juce::String s;
+    s << "device=" << (services->audioError().isNotEmpty() ? "ERROR " + services->audioError() : services->deviceSummary()) << "\n";
+    s << "database=" << services->paths().databaseFile().getFullPathName() << " schema=" << services->db().currentVersion()
+      << " tracks=" << services->db().trackCount() << "\n";
+    for (int d = 0; d < 2; ++d)
+    {
+        const auto snap = services->engine().snapshot (d);
+        s << "deck" << (d == 0 ? "A" : "B") << ": loaded=" << (snap.loaded ? "yes" : "no") << " playing=" << (snap.playing ? "yes" : "no")
+          << " position=" << juce::String (snap.positionSeconds, 3) << " length=" << juce::String (snap.lengthSeconds, 3)
+          << " track=" << snap.trackName;
+        if (auto a = services->deck (d).analysis())
+            s << " bpm=" << juce::String (a->bpm, 2) << " key=" << (a->key ? juce::String (a->key->camelot()) : juce::String ("none"))
+              << " sections=" << static_cast<int> (a->sections.size()) << " mixpoints=" << static_cast<int> (a->mixPoints.size());
+        s << "\n";
+    }
+    const auto& ai = services->autoDj().status();
+    s << "autodj: phase=" << control::toString (ai.phase) << " current=" << juce::String::fromUTF8 (ai.currentTitle.c_str())
+      << " next=" << juce::String::fromUTF8 (ai.nextTitle.c_str()) << " plan=" << juce::String::fromUTF8 (ai.transitionSummary.c_str())
+      << " message=" << juce::String::fromUTF8 (ai.message.c_str()) << "\n";
+    s << "status=" << statusLabel.getText();
+    return s;
 }
 
-//==============================================================================
-void MainComponent::timerCallback()
-{
-    engine.collectGarbage();
-
-    const auto s = engine.snapshot (deckIndex);
-    playButton.setButtonText (s.playing ? "Pause" : "Play");
-    playButton.setEnabled (s.loaded);
-    stopButton.setEnabled (s.loaded);
-
-    if (! userIsDraggingPosition && s.loaded)
-        positionSlider.setValue (s.positionSeconds, juce::dontSendNotification);
-
-    timeLabel.setText (juce::String (core::formatPlaybackTime (s.positionSeconds)) + " / "
-                           + juce::String (core::formatPlaybackTime (s.lengthSeconds)),
-                       juce::dontSendNotification);
-    meter.setLevel (s.peakLevel);
-}
-
-void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
-{
-    // The device changed (user selection, unplugged device, driver reset).
-    updateDeviceLabel();
-    if (! audio::saveDeviceState (deviceManager, audio::defaultDeviceSettingsFile()))
-        setStatus ("Could not save audio settings", Colours::warning);
-}
-
-//==============================================================================
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (Colours::background);
-
-    auto area = getLocalBounds().reduced (Spacing::outer);
-    area.removeFromTop (Spacing::controlHeight + Spacing::unit);
-    auto deckArea = area.removeFromTop (220);
-
+    auto navArea = getLocalBounds().removeFromLeft (kNavWidth);
     g.setColour (Colours::panel);
-    g.fillRoundedRectangle (deckArea.toFloat(), 6.0f);
+    g.fillRect (navArea);
     g.setColour (Colours::panelBorder);
-    g.drawRoundedRectangle (deckArea.toFloat().reduced (0.5f), 6.0f, 1.0f);
+    g.fillRect (navArea.getRight() - 1, 0, 1, getHeight());
 
+    auto brand = navArea.removeFromTop (64).reduced (18, 0);
     g.setColour (Colours::accent);
-    g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-    g.drawText ("DECK A", deckArea.reduced (Spacing::outer).removeFromTop (16), juce::Justification::topLeft);
+    g.fillRoundedRectangle (brand.removeFromLeft (26).withSizeKeepingCentre (26, 26).toFloat(), 6.0f);
+    g.setColour (Colours::textPrimary);
+    g.setFont (Fonts::title());
+    g.drawText ("AI DJ", brand.withTrimmedLeft (10), juce::Justification::centredLeft);
+
+    auto status = getLocalBounds().withTrimmedLeft (kNavWidth).removeFromBottom (kStatusHeight);
+    g.setColour (Colours::panel);
+    g.fillRect (status);
+    g.setColour (Colours::panelBorder);
+    g.fillRect (status.removeFromTop (1));
 }
 
 void MainComponent::resized()
 {
-    auto area = getLocalBounds().reduced (Spacing::outer);
+    auto area = getLocalBounds();
+    auto navArea = area.removeFromLeft (kNavWidth);
+    navArea.removeFromTop (72);
+    for (auto& item : nav)
+    {
+        item.button->setBounds (navArea.removeFromTop (38).reduced (10, 3));
+        if (item.page == Page::studio || item.page == Page::history)
+            navArea.removeFromTop (0);
+    }
+    auto status = area.removeFromBottom (kStatusHeight).reduced (12, 0);
+    cpuLabel.setBounds (status.removeFromRight (90));
+    analysisLabel.setBounds (status.removeFromRight (std::min (360, status.getWidth() / 3)));
+    modeLabel.setBounds (status.removeFromLeft (230));
+    deviceLabel.setBounds (status.removeFromRight (std::min (440, status.getWidth() / 2)));
+    statusLabel.setBounds (status);
 
-    auto header = area.removeFromTop (Spacing::controlHeight);
-    settingsButton.setBounds (header.removeFromRight (140));
-    header.removeFromRight (Spacing::unit);
-    titleLabel.setBounds (header.removeFromLeft (260));
-    deviceLabel.setBounds (header);
-    area.removeFromTop (Spacing::unit);
-
-    auto deck = area.removeFromTop (220).reduced (Spacing::outer);
-    deck.removeFromTop (20);   // "DECK A" caption
-    trackLabel.setBounds (deck.removeFromTop (28));
-    trackDetailsLabel.setBounds (deck.removeFromTop (20));
-    deck.removeFromTop (Spacing::unit);
-
-    auto positionRow = deck.removeFromTop (Spacing::controlHeight);
-    timeLabel.setBounds (positionRow.removeFromRight (150));
-    positionRow.removeFromRight (Spacing::unit);
-    positionSlider.setBounds (positionRow);
-    deck.removeFromTop (Spacing::unit);
-
-    meter.setBounds (deck.removeFromTop (8));
-    deck.removeFromTop (Spacing::outer);
-
-    auto transport = deck.removeFromTop (Spacing::controlHeight + 4);
-    loadButton.setBounds (transport.removeFromLeft (140));
-    transport.removeFromLeft (Spacing::unit);
-    playButton.setBounds (transport.removeFromLeft (110));
-    transport.removeFromLeft (Spacing::unit);
-    stopButton.setBounds (transport.removeFromLeft (110));
-    transport.removeFromLeft (Spacing::outer);
-    gainLabel.setBounds (transport.removeFromLeft (40));
-    gainSlider.setBounds (transport.removeFromLeft (260));
-
-    area.removeFromTop (Spacing::unit);
-    statusLabel.setBounds (area.removeFromBottom (24));
+    for (auto* c : std::initializer_list<juce::Component*> { home.get(), library.get(), decksPage.get(), settings.get(),
+                                                              studio.get(), history.get(), planner.get(), onlineMusic.get() })
+        c->setBounds (area);
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
-    if (key == juce::KeyPress::spaceKey)
+    const auto code = key.getKeyCode();
+    if (code >= juce::KeyPress::F1Key && code <= juce::KeyPress::F8Key)
     {
-        togglePlay();
+        showPage (static_cast<Page> (code - juce::KeyPress::F1Key));
         return true;
+    }
+    if (code == juce::KeyPress::escapeKey && key.getModifiers().isShiftDown())
+    {
+        services->autoDj().emergencyStop();
+        setStatus ("Emergency stop: master faded out", Colours::error);
+        return true;
+    }
+    if (page == Page::decks)
+    {
+        if (code == juce::KeyPress::spaceKey) { services->deck (0).playPause(); return true; }
+        if (code == juce::KeyPress::returnKey) { services->deck (1).playPause(); return true; }
     }
     return false;
 }
 
-bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
-{
-    return files.size() == 1;
-}
+bool MainComponent::isInterestedInFileDrag (const juce::StringArray&) { return true; }
 
 void MainComponent::filesDropped (const juce::StringArray& files, int, int)
 {
-    if (! files.isEmpty())
-        loadFile (juce::File (files[0]));
+    juce::Array<juce::File> toImport;
+    for (const auto& f : files)
+    {
+        juce::File file (f);
+        if (file.isDirectory())
+            services->scanner().importFolder (file, true, true);
+        else
+            toImport.add (file);
+    }
+    if (! toImport.isEmpty())
+        services->scanner().importFiles (toImport);
+    setStatus ("Importing " + juce::String (files.size()) + " item(s)...");
+}
+
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    applyInterfaceLevel();
+}
+
+void MainComponent::applyInterfaceLevel()
+{
+    const bool beginner = services->beginnerInterface();
+    if (levelKnown && beginner == beginnerApplied)
+        return;
+    levelKnown = true;
+    beginnerApplied = beginner;
+    decksPage->setSimpleMode (beginner);
+}
+
+void MainComponent::timerCallback()
+{
+    {
+        const auto& ai = services->autoDj().status();
+        juce::String mode = "MANUAL";
+        juce::Colour colour = Colours::textMuted;
+        if (services->autoDj().active())
+        {
+            mode = ai.mode == control::DjMode::autopilot ? "AUTOPILOT" : "CO-PILOT";
+            colour = Colours::ai;
+            if (ai.phase == control::AutoDjStatus::Phase::mixing)
+                mode << "  mixing";
+            else if (ai.secondsUntilTransition >= 0.0)
+                mode << "  next mix in " << juce::String (juce::roundToInt (ai.secondsUntilTransition) / 60) << ":"
+                     << juce::String (juce::roundToInt (ai.secondsUntilTransition) % 60).paddedLeft ('0', 2);
+        }
+        modeLabel.setText (mode, juce::dontSendNotification);
+        modeLabel.setColour (juce::Label::textColourId, colour);
+    }
+    auto& dm = services->devices();
+    deviceLabel.setText (dm.getCurrentAudioDevice() != nullptr ? services->deviceSummary() : juce::String ("No audio device"),
+                         juce::dontSendNotification);
+    cpuLabel.setText ("CPU " + juce::String (dm.getCpuUsage() * 100.0, 0) + "%", juce::dontSendNotification);
+    auto& analysis = services->analysis();
+    juce::String analysing;
+    if (const auto id = analysis.currentTrackId(); id != 0)
+    {
+        juce::String title = "track";
+        if (auto t = services->db().track (id))
+            title = juce::String::fromUTF8 (t->displayTitle().c_str());
+        analysing << "Analysing " << title << "  " << juce::roundToInt (analysis.currentProgress() * 100.0) << "%";
+        if (analysis.remaining() > 1)
+            analysing << "  (" << analysis.remaining() - 1 << " more)";
+    }
+    if (analysing.isEmpty())
+        analysing = services->online().activity();
+    if (services->waitingForOnlineSongs())
+        analysing = "AI DJ starts as soon as the first online songs are ready. " + analysing;
+    analysisLabel.setText (analysing, juce::dontSendNotification);
+    if (statusTime != 0 && juce::Time::getMillisecondCounter() - statusTime > 12000)
+    {
+        statusLabel.setText ({}, juce::dontSendNotification);
+        statusTime = 0;
+    }
 }
 
 } // namespace aidj::app

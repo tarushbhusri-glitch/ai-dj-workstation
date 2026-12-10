@@ -113,4 +113,54 @@ juce::File fixture (const char* name)
     return juce::File (AIDJ_FIXTURES_DIR).getChildFile (name);
 }
 
+std::shared_ptr<const audio::DecodedTrack> sineTrack (double seconds, double frequency, float amplitude, double sampleRate)
+{
+    const auto n = static_cast<std::size_t> (seconds * sampleRate);
+    std::vector<float> l (n);
+    for (std::size_t i = 0; i < n; ++i)
+        l[i] = amplitude * static_cast<float> (std::sin (juce::MathConstants<double>::twoPi * frequency * static_cast<double> (i) / sampleRate));
+    auto r = l;
+    return audio::makeDecodedTrack (std::move (l), std::move (r), sampleRate, "sine");
+}
+
+std::shared_ptr<const audio::DecodedTrack> clickTrack (double seconds, double bpm, double firstBeat, double sampleRate,
+                                                       float amplitude)
+{
+    const auto n = static_cast<std::size_t> (seconds * sampleRate);
+    std::vector<float> l (n, 0.0f);
+    const auto beat = 60.0 / bpm;
+    const auto burst = static_cast<std::size_t> (0.03 * sampleRate);
+    for (double t = firstBeat; t < seconds; t += beat)
+    {
+        const auto start = static_cast<std::size_t> (t * sampleRate);
+        for (std::size_t i = 0; i < burst && start + i < n; ++i)
+        {
+            const auto env = std::exp (-static_cast<double> (i) / (0.006 * sampleRate));
+            l[start + i] = amplitude * static_cast<float> (env * std::sin (juce::MathConstants<double>::twoPi * 1000.0 * static_cast<double> (i) / sampleRate));
+        }
+    }
+    auto r = l;
+    return audio::makeDecodedTrack (std::move (l), std::move (r), sampleRate, "clicks");
+}
+
+std::vector<double> onsetTimes (const std::vector<float>& samples, double sampleRate, float threshold, double minGapSeconds)
+{
+    std::vector<double> result;
+    const auto gap = static_cast<std::size_t> (minGapSeconds * sampleRate);
+    std::size_t last = 0;
+    bool any = false;
+    for (std::size_t i = 0; i < samples.size(); ++i)
+    {
+        if (std::abs (samples[i]) >= threshold && (! any || i - last >= gap))
+        {
+            result.push_back (static_cast<double> (i) / sampleRate);
+            last = i;
+            any = true;
+        }
+        else if (std::abs (samples[i]) >= threshold)
+            last = i;
+    }
+    return result;
+}
+
 } // namespace aidj::test

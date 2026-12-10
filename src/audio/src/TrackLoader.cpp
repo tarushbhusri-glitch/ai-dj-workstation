@@ -1,5 +1,6 @@
 #include "aidj/audio/TrackLoader.h"
 
+#include "aidj/audio/PlatformFormats.h"
 #include "aidj/core/SupportedFormats.h"
 
 namespace aidj::audio
@@ -8,6 +9,7 @@ namespace aidj::audio
 TrackLoader::TrackLoader()
 {
     formats.registerBasicFormats();
+    registerPlatformFormats (formats);
 }
 
 OpenedTrack TrackLoader::open (const juce::File& file)
@@ -28,7 +30,7 @@ OpenedTrack TrackLoader::open (const juce::File& file)
     }
 
     const auto extension = file.getFileExtension().toStdString();
-    if (! core::isSupportedExtension (extension))
+    if (! core::isKnownExtension (extension) || ! canDecodeExtension (file.getFileExtension()))
     {
         result.error = "Unsupported file type '" + file.getFileExtension() + "'";
         return result;
@@ -62,9 +64,22 @@ juce::String TrackLoader::fileWildcard() const
 {
     juce::StringArray patterns;
     for (const auto& f : core::knownFormats())
-        if (f.supportedInMilestone0)
-            patterns.add ("*" + juce::String (f.extension.data(), f.extension.size()));
+    {
+        const auto ext = juce::String (f.extension.data(), f.extension.size());
+        if (canDecodeExtension (ext))
+            patterns.add ("*" + ext);
+    }
     return patterns.joinIntoString (";");
+}
+
+bool TrackLoader::canDecodeExtension (const juce::String& extension) const
+{
+    const auto ext = extension.startsWithChar ('.') ? extension.toLowerCase() : "." + extension.toLowerCase();
+    for (int i = 0; i < formats.getNumKnownFormats(); ++i)
+        for (const auto& e : formats.getKnownFormat (i)->getFileExtensions())
+            if (e.toLowerCase() == ext)
+                return true;
+    return false;
 }
 
 juce::StringArray TrackLoader::registeredFormatNames() const

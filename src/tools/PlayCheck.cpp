@@ -57,23 +57,24 @@ int listDevices()
 int offline (const juce::File& file, double seconds, double rate)
 {
     audio::TrackLoader loader;
-    auto opened = loader.open (file);
-    if (! opened.ok())
+    auto decoded = audio::decodeFile (loader, file);
+    if (! decoded.ok())
     {
-        print ("ERROR: " + opened.error);
+        print ("ERROR: " + decoded.error);
         return 1;
     }
+    const auto& info = decoded.track->info;
 
     print ("file: " + file.getFullPathName());
-    print ("format: " + opened.info.formatName + ", " + juce::String (opened.info.sampleRate, 0) + " Hz, "
-           + juce::String (opened.info.numChannels) + " ch, "
-           + juce::String (core::formatPlaybackTime (opened.info.lengthSeconds())));
+    print ("format: " + info.formatName + ", " + juce::String (info.sampleRate, 0) + " Hz, "
+           + juce::String (info.numChannels) + " ch, "
+           + juce::String (core::formatPlaybackTime (info.lengthSeconds())));
 
     constexpr int block = 512;
     audio::AudioEngine engine;
     engine.prepareToPlay (block, rate);
 
-    if (engine.loadTrack (0, std::move (opened)) != core::CommandError::none
+    if (engine.loadTrack (0, decoded.track) != core::CommandError::none
         || engine.post ({ core::CommandType::play, 0, 0.0 }) != core::CommandError::none)
     {
         print ("ERROR: engine rejected the track");
@@ -132,26 +133,21 @@ int play (const juce::File& file, double seconds, const juce::String& type, cons
     }
     print ("device: " + audio::describeCurrentDevice (manager));
 
-    juce::TimeSliceThread readAhead ("read-ahead");
-    readAhead.startThread();
-
-    audio::AudioEngine::Options options;
-    options.readAheadThread = &readAhead;
-    auto engine = std::make_unique<audio::AudioEngine> (options);
+    auto engine = std::make_unique<audio::AudioEngine>();
     juce::AudioSourcePlayer player;
     player.setSource (engine.get());
     manager.addAudioCallback (&player);
 
     audio::TrackLoader loader;
-    auto opened = loader.open (file);
-    if (! opened.ok())
+    auto decoded = audio::decodeFile (loader, file);
+    if (! decoded.ok())
     {
-        print ("ERROR: " + opened.error);
+        print ("ERROR: " + decoded.error);
         manager.removeAudioCallback (&player);
         return 1;
     }
 
-    engine->loadTrack (0, std::move (opened));
+    engine->loadTrack (0, decoded.track);
     engine->post ({ core::CommandType::play, 0, 0.0 });
 
     float peak = 0.0f;
@@ -173,7 +169,6 @@ int play (const juce::File& file, double seconds, const juce::String& type, cons
     manager.removeAudioCallback (&player);
     player.setSource (nullptr);
     engine.reset();
-    readAhead.stopThread (1000);
 
     const bool ok = position > 0.1 && peak > 1.0e-4f;
     print (ok ? "RESULT: PASS" : "RESULT: FAIL (playback did not advance or was silent)");
