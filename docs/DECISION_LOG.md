@@ -107,3 +107,35 @@ and genre is left empty rather than guessed (spec Rule 8).
 Fitting the beat-rate comb was biased when off-beat bass and hats partly cancel the kick in some
 sections but not others (found on the demo tracks: 126 BPM read as 125.44). The eighth-note comb
 adds all of them in phase; the beat phase is then chosen from kick-band onsets.
+
+**D-022 (2026-12-10) - Session requests are parsed by rules, not an LLM.**
+The spec asks for natural-language requests without depending on a cloud model. A small
+deterministic parser (duration, genres, BPM, energy arc, vocals, mood, mixing style) covers the
+requests DJs actually type, works offline, and always echoes back what it understood so the user
+can correct it before starting.
+
+**D-023 (2026-12-10) - Transitions are engine scripts anchored to deck positions.**
+The planner never drives the mixer in real time. It emits deck preparation commands and one
+validated script; the audio thread executes it against the outgoing (or, for loops, the incoming)
+deck's playhead. A late or crashed AI cannot spoil a mix, and the plan is recorded exactly as run.
+
+**D-024 (2026-12-10) - Tempo glide after every beat-matched mix.**
+Matching each incoming track to the outgoing one makes the set's tempo drift (seen in the demo
+set: -1.6 %, -2.4 %, -3.2 %). After the outgoing track stops, the incoming eases back to its own
+tempo over 32 bars (about 0.1 % per bar, inaudible with key lock).
+
+**D-025 (2026-12-10) - Transition choice by scoring options, genre styles as habits.**
+Rather than one fixed technique, the planner scores (exit point, entry point, technique) options:
+phrase-point quality, how much of each track is heard, vocal overlap, key clash, room left before
+the end, and genre habits (drum and bass favours drop-to-drop, hip hop / pop quick swaps, ambient
+long washes, progressive 32-bar blends). The weights are hypotheses to be tuned with listening
+tests and user feedback (spec 8.7).
+
+**D-026 (2026-12-10) - No stem-separation model bundled; EQ band swaps instead.**
+Open stem models' weights are trained on MUSDB18 (non-commercial terms). Until a commercially
+usable model is chosen, "stem-style" transitions swap EQ bands (highs, mids, bass) and are named
+"EQ band swap" in the UI and history, never "stems" (spec Rule 8).
+
+**D-027 (2026-12-10) - Demo tracks are synthesised in code.**
+New users (and CI) need music to try the AI DJ. The app writes clearly named synthetic WAVs with
+known tempo, key and structure instead of shipping or downloading any third-party audio.

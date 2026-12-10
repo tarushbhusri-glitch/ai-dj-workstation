@@ -47,7 +47,7 @@ StudioPage::StudioPage (AppServices& s) : services (s)
     requestBox.setTextToShowWhenEmpty ("e.g. 90 minutes of deep house around 122 BPM, start chill and build up, no vocals",
                                        Colours::textFaint);
     requestBox.onTextChange = [this] { updateParsed(); };
-    requestBox.onReturnKey = [this] { startSession(); };
+    requestBox.onReturnKey = [this] { startButton.triggerClick(); };
 
     for (const auto& p : kPresets)
     {
@@ -64,7 +64,18 @@ StudioPage::StudioPage (AppServices& s) : services (s)
     modeBox.onChange = [this] { startButton.setButtonText (modeBox.getSelectedId() == 1 ? "Start Autopilot" : "Start Co-pilot"); };
 
     startButton.setColour (juce::TextButton::buttonColourId, Colours::ai.withAlpha (0.45f));
-    startButton.onClick = [this] { startSession(); };
+    startButton.onClick = [this] {
+        if (services.autoDj().active())
+        {
+            updateParsed();
+            services.autoDj().updateRequest (parsed);
+            if (onStatus)
+                onStatus ("Plan updated: " + utf8 (parsed.describe()), Colours::ai);
+            refresh();
+        }
+        else
+            startSession();
+    };
     stopButton.onClick = [this] { services.autoDj().stop (false); refresh(); };
     stopButton.setTooltip ("Stop the AI; the music keeps playing and you take over the decks");
     swapButton.onClick = [this] { services.autoDj().skipNext(); refresh(); };
@@ -163,8 +174,9 @@ void StudioPage::refresh()
                                            : "The AI needs at least two analysed tracks to mix.",
                        juce::dontSendNotification);
 
-    startButton.setEnabled (! active);
-    requestBox.setReadOnly (active);
+    startButton.setButtonText (active ? juce::String ("Update plan")
+                                      : modeBox.getSelectedId() == 1 ? juce::String ("Start Autopilot") : juce::String ("Start Co-pilot"));
+    startButton.setTooltip (active ? "Apply the edited request: the AI re-plans the next track and transition" : juce::String());
     modeBox.setEnabled (! active);
     for (auto* p : presets)
         p->setEnabled (! active);
@@ -219,7 +231,7 @@ void StudioPage::drawEnergyPlan (juce::Graphics& g, juce::Rectangle<float> area)
     g.setColour (Colours::panelBorder);
     g.drawHorizontalLine (juce::roundToInt (plot.getBottom()), plot.getX(), plot.getRight());
     juce::Path p;
-    const brain::SessionRequest* curve = &req;   // the request box is read-only while a session runs
+    const brain::SessionRequest* curve = &req;   // what the request box says (applied with Update plan)
     for (int i = 0; i <= 100; ++i)
     {
         const auto t = i / 100.0;

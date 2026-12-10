@@ -73,6 +73,8 @@ std::string SessionRequest::describe() const
         s << " \xc2\xb7 " << m;
     if (! longBlends)
         s << " \xc2\xb7 quick mixes";
+    if (midSong)
+        s << " \xc2\xb7 mid-song mixing";
     if (! harmonicMixing)
         s << " \xc2\xb7 keys not enforced";
     return s.str();
@@ -222,6 +224,10 @@ SessionRequest parseSessionRequest (const std::string& input)
         r.longBlends = false;
     if (has (t, "long blends") || has (t, "smooth") || has (t, "long mixes"))
         r.longBlends = true;
+    if (has (t, "mid-song") || has (t, "mid song") || has (t, "midsong") || has (t, "short plays") || has (t, "fast paced")
+        || has (t, "fast-paced") || has (t, "festival") || has (t, "mashup") || has (t, "play less of each")
+        || has (t, "don't play full tracks") || has (t, "shorter tracks"))
+        r.midSong = true;
     if (has (t, "ignore key") || has (t, "any key") || has (t, "don't care about key"))
         r.harmonicMixing = false;
 

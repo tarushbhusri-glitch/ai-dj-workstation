@@ -313,3 +313,183 @@ TEST_CASE ("transition planner adapts to clashes, tempo gaps and little time", "
     req.to = &unknown;
     CHECK_FALSE (planTransition (req).ok());
 }
+
+namespace
+{
+/** A track built from an explicit list of (label, bars), with the usual mix points. */
+Candidate makeStructured (std::int64_t id, double bpm, std::optional<core::MusicalKey> k, const std::string& genre,
+                          std::vector<std::pair<core::SectionLabel, int>> layout, double vocals = 0.0)
+{
+    auto a = std::make_shared<core::TrackAnalysis>();
+    a->status = core::AnalysisStatus::done;
+    a->bpm = bpm;
+    a->tempoStability = 0.95;
+    a->key = k;
+    a->keyConfidence = k ? 0.6 : 0.0;
+    a->energy = 0.7;
+    const auto bar = 4 * 60.0 / bpm;
+    double t = 0.0;
+    for (const auto& [label, bars] : layout)
+    {
+        core::Section s;
+        s.start = t;
+        s.end = t + bars * bar;
+        s.label = label;
+        s.bars = bars;
+        s.confidence = 0.8;
+        a->sections.push_back (s);
+        t = s.end;
+    }
+    a->beats = core::makeBeatGrid (bpm, 0.0, t);
+    for (std::size_t i = 0; i < a->beats.size(); i += 4)
+        a->downbeats.push_back (a->beats[i]);
+    a->energyCurve.assign (static_cast<std::size_t> (t), 0.7f);
+    a->vocalActivity.assign (static_cast<std::size_t> (t) + 1, static_cast<float> (vocals));
+    a->vocalRatio = vocals;
+    core::MixPoint in;
+    in.kind = core::MixPointKind::entry;
+    in.section = a->sections.front().label;
+    in.score = a->sections.front().label == core::SectionLabel::intro ? 0.9 : 0.6;
+    in.reason = "Start of the intro";
+    a->mixPoints.push_back (in);
+    const auto& last = a->sections.back();
+    core::MixPoint out;
+    out.kind = core::MixPointKind::exit;
+    out.time = last.start;
+    out.section = last.label;
+    out.score = 0.9;
+    out.reason = "Start of the outro: begin the next track here";
+    a->mixPoints.push_back (out);
+    Candidate c;
+    c.id = id;
+    c.title = "Track " + std::to_string (id);
+    c.artist = "Artist " + std::to_string (id);
+    c.genre = genre;
+    c.durationSeconds = t;
+    c.analysis = a;
+    return c;
+}
+
+using L = core::SectionLabel;
+const std::vector<std::pair<L, int>> kClubLayout { { L::intro, 16 }, { L::buildup, 8 }, { L::drop, 32 }, { L::breakdown, 16 },
+                                                   { L::buildup, 8 }, { L::drop, 32 }, { L::outro, 16 } };
+
+bool hasCommand (const TransitionPlan& p, core::CommandType type, int deck)
+{
+    return std::any_of (p.script.commands.begin(), p.script.commands.end(),
+                        [&] (const core::TimedCommand& c) { return c.command.type == type && c.command.deck == deck; });
+}
+} // namespace
+
+TEST_CASE ("advanced transitions: drop-to-drop for drum and bass", "[brain][advanced]")
+{
+    const auto a = makeStructured (1, 174.0, key (9, true), "drum and bass", kClubLayout);
+    const auto b = makeStructured (2, 172.0, key (0, false), "drum and bass", kClubLayout);
+    TransitionRequest req;
+    req.from = &a;
+    req.to = &b;
+    req.fromPosition = 20.0;
+    const auto plan = planTransition (req);
+    REQUIRE (plan.ok());
+    CHECK (plan.technique == TransitionTechnique::buildToDrop);
+    const auto barA = 4 * 60.0 / 174.0, barB = 4 * 60.0 / 172.0;
+    // The incoming starts at its build-up and its drop lands where the outgoing drop ends.
+    const auto& bBuild = b.analysis->sections[1];
+    const auto& aDropEnd = a.analysis->sections[5].end;
+    CHECK (plan.entryPos == Approx (bBuild.start));
+    CHECK (plan.endPos == Approx (aDropEnd));
+    CHECK (plan.startPos == Approx (aDropEnd - 8 * barA));
+    // Bars of incoming between entry and its drop == bars of outgoing between start and end.
+    CHECK ((b.analysis->sections[2].start - plan.entryPos) / barB == Approx ((plan.endPos - plan.startPos) / barA).margin (0.01));
+    CHECK (core::validateScript (plan.script, {}).empty());
+    CHECK (plan.summary.find ("drop") != std::string::npos);
+}
+
+TEST_CASE ("advanced transitions: vocal-aware, genre-adaptive, mid-song and loops", "[brain][advanced]")
+{
+    SECTION ("two vocal tracks: the outgoing vocals are pulled out first")
+    {
+        const auto a = makeStructured (1, 124.0, key (9, true), "house", kClubLayout, 0.8);
+        const auto b = makeStructured (2, 124.0, key (9, true), "house", kClubLayout, 0.8);
+        TransitionRequest req;
+        req.from = &a;
+        req.to = &b;
+        req.fromPosition = 20.0;
+        const auto plan = planTransition (req);
+        REQUIRE (plan.ok());
+        CHECK (plan.technique == TransitionTechnique::vocalSwap);
+        CHECK (plan.bars <= 8);
+        CHECK (std::any_of (plan.script.ramps.begin(), plan.script.ramps.end(), [] (const core::Ramp& r) {
+            return r.deck == 0 && r.target == core::RampTarget::eqMid && r.to < 0.5;
+        }));
+    }
+    SECTION ("hip hop: a quick swap on the phrase")
+    {
+        const auto a = makeStructured (1, 95.0, key (9, true), "hip hop", kClubLayout);
+        const auto b = makeStructured (2, 96.0, key (9, true), "hip hop", kClubLayout);
+        TransitionRequest req;
+        req.from = &a;
+        req.to = &b;
+        req.fromPosition = 20.0;
+        const auto plan = planTransition (req);
+        REQUIRE (plan.ok());
+        CHECK (plan.technique == TransitionTechnique::quickCut);
+        CHECK (plan.endPos - plan.startPos < 60.0 / 95.0 + 1e-6);
+        CHECK (genreStyle ("", "hip hop").cuts);
+    }
+    SECTION ("progressive with long intros: 32-bar EQ band swap")
+    {
+        const std::vector<std::pair<L, int>> longLayout { { L::intro, 32 }, { L::drop, 32 }, { L::breakdown, 16 }, { L::drop, 32 }, { L::outro, 32 } };
+        const auto a = makeStructured (1, 122.0, key (9, true), "progressive house", longLayout);
+        const auto b = makeStructured (2, 122.0, key (9, true), "progressive house", longLayout);
+        TransitionRequest req;
+        req.from = &a;
+        req.to = &b;
+        req.fromPosition = 20.0;
+        const auto plan = planTransition (req);
+        REQUIRE (plan.ok());
+        CHECK (plan.technique == TransitionTechnique::eqBandSwap);
+        CHECK (plan.bars == 32);
+    }
+    SECTION ("mid-song mixing leaves before the outro")
+    {
+        const auto a = makeStructured (1, 124.0, key (9, true), "house", kClubLayout);
+        const auto b = makeStructured (2, 124.0, key (9, true), "house", kClubLayout);
+        TransitionRequest req;
+        req.from = &a;
+        req.to = &b;
+        req.fromPosition = 20.0;
+        const auto normal = planTransition (req);
+        req.midSong = true;
+        const auto mid = planTransition (req);
+        REQUIRE (normal.ok());
+        REQUIRE (mid.ok());
+        CHECK (mid.startPos < normal.startPos);
+        CHECK (mid.startPos < a.analysis->sections.back().start - 1.0);
+        CHECK (mid.exitLabel.find ("drop") != std::string::npos);
+        CHECK (parseSessionRequest ("festival set, mid-song mixing").midSong);
+    }
+    SECTION ("a track that ends abruptly is looped so the blend still fits")
+    {
+        const std::vector<std::pair<L, int>> abrupt { { L::intro, 16 }, { L::drop, 32 }, { L::breakdown, 16 }, { L::drop, 32 }, { L::outro, 2 } };
+        const auto a = makeStructured (1, 124.0, key (9, true), "house", abrupt);
+        // No build-up on the incoming track, so a drop-to-drop is not an option here.
+        const auto b = makeStructured (2, 124.0, key (9, true), "house",
+                                       { { L::intro, 16 }, { L::drop, 32 }, { L::breakdown, 16 }, { L::drop, 32 }, { L::outro, 16 } });
+        TransitionRequest req;
+        req.from = &a;
+        req.to = &b;
+        req.fromPosition = a.durationSeconds - 30.0;
+        const auto plan = planTransition (req);
+        REQUIRE (plan.ok());
+        CHECK (plan.technique == TransitionTechnique::loopOut);
+        CHECK (plan.looped);
+        CHECK (hasCommand (plan, core::CommandType::setLoop, 0));
+        CHECK (hasCommand (plan, core::CommandType::pause, 0));
+        // After the incoming starts, the blend is timed on the incoming deck (the outgoing loops).
+        CHECK (std::any_of (plan.script.ramps.begin(), plan.script.ramps.end(), [] (const core::Ramp& r) {
+            return r.anchorDeck == 1 && r.deck == 0 && r.target == core::RampTarget::volume && r.to == 0.0;
+        }));
+        CHECK (plan.endPos <= a.durationSeconds);
+    }
+}

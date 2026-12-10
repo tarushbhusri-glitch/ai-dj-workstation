@@ -3,11 +3,20 @@
 // automation script the audio engine executes by itself, anchored to the outgoing deck's
 // playback position, plus the commands that prepare the incoming deck now.
 //
-// Techniques (chosen from the compatibility of the pair and the session style):
+// The planner considers every sensible (exit point, entry point) pair, including mid-song
+// exits and entries, scores each one musically (phrase points, how much of each track is
+// heard, vocal overlap, genre habits, energy) and picks a technique for it:
 //   bassSwapBlend  beat-matched blend, incoming bass killed, basses swapped on a phrase
+//   eqBandSwap     long blend that swaps highs, then mids, then bass ("stem-style" using EQ
+//                  bands; true stem separation needs a model that is not bundled)
 //   filterFade     shorter blend under filters when the keys clash
+//   vocalSwap      short overlap that pulls the outgoing mids (vocals) out first
+//   buildToDrop    the incoming build-up plays under the outgoing drop and lands its own drop
+//                  exactly when the outgoing drop ends (drop-to-drop)
+//   loopOut        the outgoing ending is looped on the beat to make room for a full blend
 //   echoOut        outgoing track echoes out, incoming starts clean (tempos too far apart / no grid)
-//   quickCut       a one-bar swap on the downbeat (quick mixes, or very little time left)
+//   reverbOut      like echo out, washed out with reverb (slow / ambient music)
+//   quickCut       a swap on the downbeat (quick mixes, hip hop / pop, or very little time left)
 
 #include "aidj/brain/Compatibility.h"
 #include "aidj/core/Automation.h"
@@ -19,7 +28,7 @@
 namespace aidj::brain
 {
 
-enum class TransitionTechnique { bassSwapBlend, filterFade, echoOut, quickCut };
+enum class TransitionTechnique { bassSwapBlend, eqBandSwap, filterFade, vocalSwap, buildToDrop, loopOut, echoOut, reverbOut, quickCut };
 
 [[nodiscard]] const char* toString (TransitionTechnique t) noexcept;
 
@@ -32,6 +41,7 @@ struct TransitionRequest
     double fromRatio = 1.0;               // tempo ratio the outgoing deck plays at
     double fromPosition = 0.0;            // outgoing playhead, seconds of its audio
     bool longBlends = true;               // session style
+    bool midSong = false;                 // allow / prefer mixing in and out mid-song (shorter plays)
     bool keyLock = true;                  // keep the incoming pitch when its tempo changes
     bool mixNow = false;                  // user pressed "Mix now": start at the next bar
     bool glideTempoBack = true;           // after the mix, ease the incoming track back to its own tempo
@@ -45,6 +55,9 @@ struct TransitionPlan
     double startPos = 0.0;        // outgoing position where the incoming track starts
     double endPos = 0.0;          // outgoing position where the outgoing track stops
     double entryPos = 0.0;        // incoming position it starts from
+    std::string exitLabel, entryLabel;   // e.g. "outro", "end of the drop"; "intro", "build-up"
+    double score = 0.0;           // 0..1 how good this pair of points and technique is
+    bool looped = false;          // outgoing deck loops (loopOut)
     double incomingRatio = 1.0;   // tempo ratio for the incoming deck
     bool incomingKeyLock = false;
     bool beatmatched = false;
@@ -66,4 +79,20 @@ struct TransitionPlan
 
 [[nodiscard]] TransitionPlan planTransition (const TransitionRequest& request, const core::EngineLimits& limits = {});
 
+} // namespace aidj::brain
+
+namespace aidj::brain
+{
+/** Habits of a genre family that shape the transition (spec 8.3 "genre-adaptive techniques"). */
+struct GenreStyle
+{
+    const char* family = "general";
+    int blendBars = 16;
+    bool longBlends = true;
+    bool dropSwaps = false;    // drum and bass / dubstep: build-up into the drop
+    bool cuts = false;         // hip hop / pop / r&b: short swaps on the phrase
+    bool washes = false;       // ambient / downtempo: long filtered or reverb fades
+};
+
+[[nodiscard]] GenreStyle genreStyle (const std::string& outgoingGenre, const std::string& incomingGenre);
 } // namespace aidj::brain

@@ -388,6 +388,7 @@ void AutoDj::armTransition (bool mixNowRequested, double notBefore)
     req.fromRatio = snap.tempoRatio > 0.0 ? snap.tempoRatio : 1.0;
     req.fromPosition = std::max (snap.positionSeconds, notBefore);
     req.longBlends = request.longBlends;
+    req.midSong = request.midSong;
     req.mixNow = mixNowRequested;
     auto p = brain::planTransition (req, engine.limits());
     if (! p.ok())
@@ -437,6 +438,8 @@ void AutoDj::armTransition (bool mixNowRequested, double notBefore)
     state.secondsUntilTransition = p.secondsUntilStart (snap.positionSeconds, req.fromRatio);
     pl->plan = std::move (p);
     plan = std::move (pl);
+    plannedFromRatio = req.fromRatio;
+    takeoverNoticed = false;
     state.phase = Phase::armed;
 }
 
@@ -517,6 +520,26 @@ void AutoDj::tick()
             setMessage ("Mixing: " + plan->plan.summary);
             dirty = true;
         }
+        if (plan->started && ! takeoverNoticed && master.activeScriptId == plan->scriptId && master.scriptStepsOverridden > 0)
+        {
+            // The user grabbed a control the transition was moving: those moves are theirs now.
+            takeoverNoticed = true;
+            db.addSessionOverride (state.sessionId);
+            setMessage ("You took over part of the mix; the AI keeps the rest of the transition running");
+            dirty = true;
+        }
+        if (! plan->started && curSnap.playing
+            && (curSnap.positionSeconds > plan->plan.startPos + 2.0 * curSnap.tempoRatio
+                || std::abs (curSnap.tempoRatio - plannedFromRatio) > 0.002))
+        {
+            // The outgoing track was moved past the transition point or its tempo changed: re-plan.
+            cancelTransition ("replanned");
+            armTransition (false);
+            if (plan)
+                setMessage ("Re-planned the transition: " + plan->plan.summary);
+            changed();
+            return;
+        }
         const bool scriptDone = master.lastFinishedScriptId == plan->scriptId;
         if ((plan->started && (scriptDone || ! curSnap.playing)) || (scriptDone && toSnap.playing))
         {
@@ -590,6 +613,32 @@ void AutoDj::skipNext()
     next.reset();
     setMessage ("Choosing a different next track");
     chooseNext();
+    changed();
+}
+
+void AutoDj::updateRequest (const brain::SessionRequest& r)
+{
+    if (! active())
+        return;
+    request = r;
+    state.request = request.describe();
+    state.sessionTargetSeconds = request.durationMinutes * 60.0;
+    selector.emplace (request, static_cast<std::uint64_t> (state.sessionId) * 7919u + played.size());
+    if (plan && plan->started)
+    {
+        setMessage ("Plan updated; it applies from the next track");
+        changed();
+        return;
+    }
+    cancelTransition ("replanned");
+    next.reset();
+    nextLoaded = false;
+    setMessage ("Plan updated: " + state.request);
+    if (state.phase != Phase::starting)
+    {
+        state.phase = Phase::playing;
+        chooseNext();
+    }
     changed();
 }
 

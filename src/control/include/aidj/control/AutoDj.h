@@ -84,6 +84,9 @@ public:
     void mixNow();
     /** Keep the current track longer: postpone the transition by 32 bars where possible. */
     void extend();
+    /** Changes the session request mid-set (e.g. "more energy"); the next choice and its
+        transition are re-planned unless the mix has already started. */
+    void updateRequest (const brain::SessionRequest& request);
     /** Co-pilot: accept the suggestion (0) or choose one of the alternatives by track id. */
     void approveNext (std::int64_t trackId = 0);
     /** Re-reads the library (after a scan / analysis). */
@@ -136,6 +139,8 @@ private:
     std::uint64_t nextScriptId = 1000;
     std::int64_t currentSessionTrack = 0;
     int loadFailures = 0;
+    double plannedFromRatio = 1.0;
+    bool takeoverNoticed = false;
     bool synchronous = false;
     bool libraryDirty = false;
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);

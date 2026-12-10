@@ -37,6 +37,7 @@ struct SessionRequest
     std::vector<std::string> moods;             // e.g. "uplifting", "dark"
     bool harmonicMixing = true;                 // prefer compatible keys
     bool longBlends = true;                     // smooth 16-32 bar blends vs. quicker 8 bar mixes
+    bool midSong = false;                       // play shorter parts of each track, mixing mid-song
     std::string originalText;
     std::vector<std::string> unrecognised;      // words that looked meaningful but were not understood
 

@@ -52,6 +52,32 @@ Deferred: neural models via ONNX Runtime (Beat This! for beats, a licensed vocal
 The DSP pipeline keeps the .exe self-contained and fast on an i3; the neural models will plug in
 behind the same `TrackAnalysis` interface when ONNX Runtime is added to the build.
 
-## M3-M7
+## M3 - Initial AI DJ (complete)
+
+`src/brain` (pure C++): plain-English session requests parsed by rules into duration, genres, BPM
+range, energy arc, vocals, mood and mixing style; six-factor compatibility score with the spec's
+default weights (configurable) and reasons; next-track selection (request filters, energy plan,
+no repeats, artist spacing, seeded variety, relaxes instead of stopping); transition planner that
+outputs a validated engine script plus deck preparation. `control::AutoDj` runs Autopilot and
+Co-pilot sessions (preloading, safety net when a track ends, pick another, mix now, play longer,
+stop, emergency stop) and records sessions, transitions and feedback. AI DJ Studio page, demo
+tracks, `aidj_automix` offline renderer used as an end-to-end test in CI.
+
+## M4 - Advanced transitions (complete)
+
+The planner scores every (exit, entry, technique) option: mid-song exits and entries, vocal-aware
+vocal swaps, genre-adaptive styles (house/techno, progressive/trance, drum and bass, hip hop/pop,
+ambient), build-up into the drop (drop-to-drop), 32-bar EQ band swap, loop-out for abrupt endings,
+filter fade for key clashes, echo / reverb out when tempos are too far apart, quick cuts; a tempo
+glide back to each track's own tempo after the mix. Live re-planning when the request changes
+(Update plan), when the outgoing track is moved past the transition point or its tempo changes, and
+manual takeover is detected and respected.
+
+Stem-based transitions: implemented as EQ-band swaps and labelled as such. True stems need a
+source-separation model; the well-known ones (Demucs, Spleeter/Open-Unmix weights trained on
+MUSDB18) have non-commercial training-data terms, so none is bundled (see AI_RESEARCH.md). The
+engine and planner are ready for a stem layer once a commercially usable model is chosen.
+
+## M5-M7
 
 As in the master spec Part 18. Detailed plans are written when the previous milestone closes.

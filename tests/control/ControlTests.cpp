@@ -406,3 +406,166 @@ TEST_CASE ("Autopilot plays a session: picks tracks, beat-matches transitions an
     CHECK (dj.status().phase == control::AutoDjStatus::Phase::stopped);
     CHECK_FALSE (dj.active());
 }
+
+namespace
+{
+/** Library track + analysis for an in-memory click track with a given section layout. */
+std::pair<brain::Candidate, std::shared_ptr<const audio::DecodedTrack>>
+makeClickCandidate (data::LibraryDatabase& db, std::int64_t& nextName, double bpm, const std::string& genre,
+                    std::vector<std::pair<core::SectionLabel, int>> layout)
+{
+    const auto bar = 4 * 60.0 / bpm;
+    core::TrackAnalysis a;
+    a.status = core::AnalysisStatus::done;
+    a.bpm = bpm;
+    a.bpmConfidence = 0.9;
+    a.tempoStability = 1.0;
+    a.key = core::MusicalKey { 9, true };
+    a.keyConfidence = 0.6;
+    a.energy = 0.7;
+    double t = 0.0;
+    for (const auto& [label, bars] : layout)
+    {
+        a.sections.push_back ({ t, t + bars * bar, label, 0.8, 0.7, 0.0, bars });
+        t += bars * bar;
+    }
+    a.beats = core::makeBeatGrid (bpm, 0.0, t);
+    a.firstDownbeat = 0.0;
+    for (std::size_t i = 0; i < a.beats.size(); i += 4)
+        a.downbeats.push_back (a.beats[i]);
+    a.energyCurve.assign (static_cast<std::size_t> (t), 0.7f);
+    a.mixPoints.push_back ({ 0.0, core::MixPointKind::entry, a.sections.front().label, 0.9, 0.5, false, 16, "Start of the intro" });
+    a.mixPoints.push_back ({ a.sections.back().start, core::MixPointKind::exit, a.sections.back().label, 0.9, 0.5, false,
+                             a.sections.back().bars, "Start of the outro" });
+
+    data::TrackRecord rec;
+    rec.filePath = "/virtual/click" + std::to_string (++nextName) + ".wav";
+    rec.title = "Click " + std::to_string (nextName);
+    rec.durationSeconds = t;
+    rec.genreTag = genre;
+    const auto id = db.upsertTrack (rec);
+    db.saveAnalysis (id, a);
+
+    brain::Candidate c;
+    c.id = id;
+    c.title = rec.title;
+    c.genre = genre;
+    c.durationSeconds = t;
+    c.analysis = std::make_shared<const core::TrackAnalysis> (*db.analysis (id));
+    return { c, test::clickTrack (t, bpm, 0.0) };
+}
+
+struct ScriptRun
+{
+    bool outgoingStopped = false, incomingPlaying = false;
+    double worstPhase = 0.0;
+    float quietest = 1.0f;   // lowest RMS over any 0.5 s window while the music should be playing
+    double outgoingMaxPos = 0.0;
+};
+
+ScriptRun runPlan (audio::AudioEngine& engine, const brain::TransitionPlan& plan, double seconds)
+{
+    for (const auto& c : plan.setup)
+        REQUIRE (engine.post (c) == core::CommandError::none);
+    auto script = plan.script;
+    REQUIRE (engine.submitScript (script).empty());
+    ScriptRun r;
+    const double sr = 44100.0;
+    const int block = 512;
+    juce::AudioBuffer<float> buffer (2, block);
+    double acc = 0.0;
+    int n = 0;
+    for (int i = 0; i < static_cast<int> (seconds * sr / block); ++i)
+    {
+        engine.getNextAudioBlock (juce::AudioSourceChannelInfo (&buffer, 0, block));
+        for (int k = 0; k < block; ++k)
+        {
+            acc += static_cast<double> (buffer.getSample (0, k)) * buffer.getSample (0, k);
+            if (++n == static_cast<int> (sr / 2))
+            {
+                r.quietest = std::min (r.quietest, static_cast<float> (std::sqrt (acc / n)));
+                acc = 0.0;
+                n = 0;
+            }
+        }
+        const auto a = engine.snapshot (0), b = engine.snapshot (1);
+        r.outgoingMaxPos = std::max (r.outgoingMaxPos, a.positionSeconds);
+        if (a.playing && b.playing)
+        {
+            auto d = a.beatPhase - b.beatPhase;
+            d -= std::round (d);
+            r.worstPhase = std::max (r.worstPhase, std::abs (d));
+        }
+        if (! a.playing && b.playing && engine.masterSnapshot().scriptStepsDone >= 2)
+        {
+            r.outgoingStopped = true;
+            r.incomingPlaying = true;
+        }
+    }
+    return r;
+}
+} // namespace
+
+TEST_CASE ("Advanced transitions run through the real engine: loop-out and build-up into the drop", "[control][advanced]")
+{
+    using L = core::SectionLabel;
+    Env env;
+    data::LibraryDatabase db (control::toStdPath (env.paths.databaseFile()));
+    audio::AudioEngine engine;
+    engine.prepareToPlay (512, 44100.0);
+    control::TrackLoadService loader;
+    control::DeckController deckA (0, engine, db, loader), deckB (1, engine, db, loader);
+    std::int64_t names = 0;
+
+    SECTION ("loop-out: the outgoing ending loops on the beat until the blend is done")
+    {
+        auto [a, audioA] = makeClickCandidate (db, names, 124.0, "house",
+                                               { { L::intro, 16 }, { L::drop, 32 }, { L::breakdown, 8 }, { L::drop, 16 }, { L::outro, 2 } });
+        auto [b, audioB] = makeClickCandidate (db, names, 126.0, "house",
+                                               { { L::intro, 16 }, { L::drop, 32 }, { L::breakdown, 8 }, { L::drop, 16 }, { L::outro, 16 } });
+        REQUIRE (deckA.loadDecoded (a.id, audioA).isEmpty());
+        REQUIRE (deckB.loadDecoded (b.id, audioB).isEmpty());
+        const auto from = a.durationSeconds - 24.0;
+        deckA.seek (from);
+        deckA.play();
+        brain::TransitionRequest req;
+        req.from = &a;
+        req.to = &b;
+        req.fromPosition = from;
+        const auto plan = brain::planTransition (req);
+        REQUIRE (plan.ok());
+        REQUIRE (plan.technique == brain::TransitionTechnique::loopOut);
+        const auto r = runPlan (engine, plan, 60.0);
+        CHECK (r.outgoingStopped);
+        CHECK (r.incomingPlaying);
+        CHECK (r.outgoingMaxPos < a.durationSeconds - 0.01);   // never ran off the end: it looped
+        CHECK (r.worstPhase < 0.03);
+        CHECK (r.quietest > 0.01f);
+    }
+
+    SECTION ("build-up into the drop: the incoming drop lands as the outgoing drop ends")
+    {
+        const std::vector<std::pair<L, int>> layout { { L::intro, 16 }, { L::buildup, 8 }, { L::drop, 16 }, { L::outro, 16 } };
+        auto [a, audioA] = makeClickCandidate (db, names, 174.0, "drum and bass", layout);
+        auto [b, audioB] = makeClickCandidate (db, names, 172.0, "drum and bass", layout);
+        REQUIRE (deckA.loadDecoded (a.id, audioA).isEmpty());
+        REQUIRE (deckB.loadDecoded (b.id, audioB).isEmpty());
+        const auto from = a.analysis->sections[2].start;   // start of the drop
+        deckA.seek (from);
+        deckA.play();
+        brain::TransitionRequest req;
+        req.from = &a;
+        req.to = &b;
+        req.fromPosition = from;
+        const auto plan = brain::planTransition (req);
+        REQUIRE (plan.ok());
+        REQUIRE (plan.technique == brain::TransitionTechnique::buildToDrop);
+        const auto r = runPlan (engine, plan, 40.0);
+        CHECK (r.outgoingStopped);
+        CHECK (r.worstPhase < 0.03);
+        CHECK (r.quietest > 0.01f);
+        // The outgoing deck stopped at the end of its drop; the incoming is past the start of its drop.
+        CHECK_THAT (engine.snapshot (0).positionSeconds, WithinAbs (a.analysis->sections[2].end, 0.1));
+        CHECK (engine.snapshot (1).positionSeconds > b.analysis->sections[2].start);
+    }
+}

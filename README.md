@@ -4,9 +4,21 @@ An AI-powered DJ workstation for Windows (C++20, JUCE 9, CMake). The long-term g
 understands music: it analyses tracks, plans transitions and mixes autonomously, while a human can
 take over at any time. See [docs/PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md).
 
-**Current status: Milestone 0 (foundation).** The app launches, lets you pick an audio output
-device (WASAPI or DirectSound), loads a local audio file (WAV, AIFF, FLAC, Ogg Vorbis, Opus, MP3)
-and plays it with play/pause/stop/seek/gain through a real-time-safe engine. No AI features yet.
+**Current status: Milestones 0-4 complete.** What works today:
+
+* **Music library**: import folders or files (WAV, AIFF, FLAC, Ogg, Opus, MP3, M4A/AAC), tags,
+  playlists, ratings, search, missing-file relinking, duplicate detection. Files are never modified.
+* **Two professional decks**: scrolling and overview waveforms, beat grid, hot cues, loops, beat
+  jump, sync with phase lock, tempo, key lock, key shift, 3-band EQ, filter, FX, crossfader.
+* **Music analysis**: BPM, beat grid, downbeats, key (Camelot), energy, sections (intro, build-up,
+  drop, breakdown, outro) and the best places to mix in and out, all with confidences you can correct.
+* **AI DJ (AI DJ Studio page)**: describe a set in plain English ("90 minutes of deep house around
+  122 BPM, start chill and build up, no vocals"). Autopilot picks every track, explains why, plans
+  each transition (bass swap, EQ band swap, filter fade, vocal swap, build-up into the drop,
+  loop-out, echo or reverb out, quick cut, mid-song mixes) and performs it beat-matched. Co-pilot
+  suggests and waits for your approval. Pick another, Mix now, Play longer, Update plan, Stop and
+  Emergency stop are always available, and you can grab any control at any time.
+* **Try it without music**: AI DJ Studio > *Add demo tracks* creates synthetic dance tracks.
 
 ## Build on Windows
 
@@ -46,9 +58,19 @@ To use an existing JUCE checkout instead of downloading: add `-DFETCHCONTENT_SOU
 .\build\windows\src\app\AiDjWorkstation_artefacts\Release\AiDjWorkstation.exe [optional-audio-file]
 ```
 
-* **Audio settings** (top right) chooses the device type, output device, sample rate and buffer size.
-  The choice is saved to `%APPDATA%\AI DJ Workstation\audio-device.xml`.
-* **Load track...** or drag a file onto the window. **Space** toggles play/pause.
+* **Settings** chooses the audio device, sample rate and buffer size, and the watched music folders.
+* **Music Library**: *Import* a folder, or drag files onto the window. Analysis runs in the background.
+* **Professional Decks**: drag a track onto a deck; **Space** / **Enter** play deck A / B; F1-F7 switch pages.
+* **AI DJ Studio**: type what you want (or press a preset), choose Autopilot or Co-pilot, press Start.
+
+Hear the AI DJ without opening the app: this renders a 14-minute Autopilot set of demo tracks to a
+WAV file and prints every decision with its reasons:
+
+```powershell
+.\build\windows\src\tools\Release\aidj_automix.exe --demo 4 --minutes 14 --request "house, build up" --out mix.wav
+.\build\windows\src\tools\Release\aidj_automix.exe "C:\Music\House" --minutes 30 --out my-set.wav   # your own music
+.\build\windows\src\tools\Release\aidj_analyze.exe "C:\Music\song.mp3"                             # analysis of one file
+```
 
 Check playback on your speakers from the command line:
 
@@ -62,16 +84,23 @@ Check playback on your speakers from the command line:
 
 ## Continuous integration
 
-`.github/workflows/windows.yml` builds and tests with both VS 2022 (`windows-2022`) and VS 2026 (`windows-latest`) for every push, runs a
-GUI smoke test, and uploads `AiDjWorkstation-windows-x64` (the .exe files) as a build artifact.
+`.github/workflows/windows.yml` builds and tests with both VS 2022 (`windows-2022`) and VS 2026
+(`windows-latest`) for every push, runs a GUI smoke test (import, analyse, play, start Autopilot,
+screenshot every page) and an offline Autopilot set that fails if any blend drifts off the beat.
+Artifacts: `AiDjWorkstation-windows-x64` (the .exe files), `-screenshots`, and
+`AiDjWorkstation-autopilot-demo-mix` (the rendered demo set and its decision report).
 
 ## Repository layout
 
 ```
-src/core     Pure C++20 logic, no JUCE or OS headers (commands, lock-free queue, formats, time)
+src/core     Pure C++20 logic, no JUCE or OS headers (commands, scripts, keys, track profile types)
+src/data     SQLite library: tracks, analysis, playlists, sessions, transitions, feedback
+src/analysis Music intelligence (pure C++ DSP): tempo, grid, key, energy, sections, mix points
+src/brain    AI DJ decisions (pure C++): requests, compatibility, track selection, transition plans
 src/audio    Real-time audio engine, track loading, device settings (JUCE)
+src/control  DJ control: decks, library scanner, analysis service, Autopilot (AutoDj)
 src/app      Desktop GUI (presentation layer only)
-src/tools    aidj_playcheck command-line verifier
+src/tools    aidj_playcheck, aidj_analyze, aidj_automix command-line tools
 tests        Catch2 unit/integration tests + fixtures
 docs         Requirements, architecture, schema, roadmap, testing, licences, decisions, AI research
 cmake        Dependency pinning and warning settings

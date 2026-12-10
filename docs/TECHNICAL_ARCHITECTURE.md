@@ -8,23 +8,25 @@
 | App + audio framework | JUCE | 9.0.7 (pinned tag) |
 | Build | CMake + presets | >= 3.22 (CI runner has 4.5) |
 | Tests | Catch2 v3 + CTest | v3.16.1 |
-| Database | SQLite (Milestone 1) | not yet added |
-| AI inference | ONNX Runtime (Milestone 2+) | not yet added |
+| Database | SQLite (vendored amalgamation) | 3.55.0 |
+| Time-stretch (key lock) | Signalsmith Stretch (MIT) | 1.4.0 |
+| AI inference | ONNX Runtime | not yet added (analysis and decisions are DSP + rules today) |
 
 ## Module layout and dependency rules
 
 ```
  src/app       Presentation      JUCE GUI: pages, decks, mixer, library, settings
      |
- src/control   DJ Control        DeckController, LibraryScanner, TrackLoadService, AnalysisService
+ src/control   DJ Control        DeckController, LibraryScanner, TrackLoadService, AnalysisService,
+     |                           AutoDj (Autopilot / Co-pilot), DemoLibrary
      |                           (message thread + worker threads; talks to the engine via commands)
-     +--------------+------------------+
-     |              |                  |
- src/audio      src/analysis       src/data
- Audio engine   Music intelligence  SQLite library (WAL, migrations)
- (JUCE)         (pure C++ DSP)      (pure C++)
-     |              |                  |
-     +--------------+------------------+
+     +--------------+------------------+------------------+
+     |              |                  |                  |
+ src/audio      src/analysis       src/brain          src/data
+ Audio engine   Music intelligence  AI DJ decisions    SQLite library (WAL, migrations)
+ (JUCE)         (pure C++ DSP)      (pure C++ rules)   (pure C++)
+     |              |                  |                  |
+     +--------------+------------------+------------------+
                     |
  src/core       Pure C++20: commands + validation, automation scripts, mixer maths, musical keys,
                 track profile types, tag reader, fingerprints. No JUCE, no OS headers.
@@ -86,6 +88,28 @@ Guarantees, each covered by a test:
 Every result carries confidences and `modelVersions`; user corrections are stored separately and
 applied on read. `control::AnalysisService` runs this on a low-priority thread with its own DB
 connection. Genre is left empty until a classifier with a commercial-friendly licence is added.
+
+## AI DJ (M3, M4)
+
+```
+ AI DJ Studio (UI) --request text--> brain::parseSessionRequest --> SessionRequest
+ AutoDj.tick() 20 Hz (message thread)
+   TrackSelector.rank(library, context)   compatibility (6 weighted factors) + energy plan
+        |                                 + request fit + rating + seeded variety, with reasons
+   DeckController.loadTrack(next) on the free deck (background decode)
+   planTransition(from, to, position)     every (exit, entry, technique) option scored;
+        |                                 output = setup commands + AutomationScript
+   engine.post(setup); engine.submitScript(script)   (validated again by the engine)
+        v
+ audio thread: script fires play / ramps / pause at deck positions, sync keeps beats locked
+   AutoDj sees the outgoing deck stop -> records the transition -> chooses the next track
+```
+
+Safety: the music never waits for the AI. If no transition is armed when a track ends, the next
+one starts at once; if loading fails, another track is chosen; Emergency stop cancels the script
+and fades the master in one second; touching a control the script is moving hands that control
+back to the user. Sessions, tracks, transitions (technique, timing, score breakdown, explanation,
+status) and feedback (rejected suggestions, overrides) are stored for history and learning.
 
 ## Threads
 
