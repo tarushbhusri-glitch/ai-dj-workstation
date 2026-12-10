@@ -21,10 +21,8 @@ MainComponent::MainComponent (control::AppPaths paths, bool openAudio)
     library = std::make_unique<LibraryPage> (*services);
     decksPage = std::make_unique<DecksPage> (*services);
     settings = std::make_unique<SettingsPage> (*services);
-    studio = std::make_unique<PlaceholderPage> (
-        "AI DJ Studio",
-        "Autopilot and Co-pilot mixing are being built in the next milestones. This page will let you describe a "
-        "session (for example \"90 minutes of house, building energy\") and watch the AI plan and perform it.");
+    studio = std::make_unique<StudioPage> (*services);
+    studio->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
     history = std::make_unique<PlaceholderPage> (
         "Session History",
         "Past sessions, the tracks played and every transition will appear here once session recording is added.");
@@ -186,6 +184,10 @@ juce::String MainComponent::describeState()
               << " sections=" << static_cast<int> (a->sections.size()) << " mixpoints=" << static_cast<int> (a->mixPoints.size());
         s << "\n";
     }
+    const auto& ai = services->autoDj().status();
+    s << "autodj: phase=" << control::toString (ai.phase) << " current=" << juce::String::fromUTF8 (ai.currentTitle.c_str())
+      << " next=" << juce::String::fromUTF8 (ai.nextTitle.c_str()) << " plan=" << juce::String::fromUTF8 (ai.transitionSummary.c_str())
+      << " message=" << juce::String::fromUTF8 (ai.message.c_str()) << "\n";
     s << "status=" << statusLabel.getText();
     return s;
 }

@@ -8,6 +8,7 @@
 #include "HomePage.h"
 #include "LibraryPage.h"
 #include "SettingsPage.h"
+#include "StudioPage.h"
 
 namespace aidj::app
 {
@@ -24,6 +25,7 @@ public:
     ~MainComponent() override;
 
     AppServices& appServices() noexcept { return *services; }
+    StudioPage& studioPage() noexcept { return *studio; }
     void showPage (Page page);
     [[nodiscard]] Page currentPage() const noexcept { return page; }
 
@@ -61,7 +63,8 @@ private:
     std::unique_ptr<LibraryPage> library;
     std::unique_ptr<DecksPage> decksPage;
     std::unique_ptr<SettingsPage> settings;
-    std::unique_ptr<PlaceholderPage> studio, history;
+    std::unique_ptr<StudioPage> studio;
+    std::unique_ptr<PlaceholderPage> history;
 
     juce::Label statusLabel, analysisLabel, deviceLabel, cpuLabel;
     juce::uint32 statusTime = 0;

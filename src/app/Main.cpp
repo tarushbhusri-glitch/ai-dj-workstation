@@ -176,6 +176,52 @@ private:
         }
         juce::Timer::callAfterDelay (800, [this, report, ok, notes]
         {
+            // AI DJ: add two short demo tracks, wait for their analysis, then start Autopilot.
+            auto& svc = window->content().appServices();
+            const auto added = svc.createDemoTracks (2, true);
+            waitForAutopilot (report, ok, added == 2 ? notes : notes + "demo tracks not created; ", 0);
+        });
+    }
+
+    void waitForAutopilot (const juce::File& report, bool ok, juce::String notes, int attempt)
+    {
+        auto& main = window->content();
+        auto& svc = main.appServices();
+        data::TrackQuery q;
+        q.analysisStatus = core::AnalysisStatus::done;
+        const auto analysed = svc.db().tracks (q).size();
+        if (analysed < 2 && attempt < 400)
+        {
+            juce::Timer::callAfterDelay (100, [=, this] { waitForAutopilot (report, ok, notes, attempt + 1); });
+            return;
+        }
+        svc.deck (0).pause();
+        main.showPage (MainComponent::Page::studio);
+        const auto error = main.studioPage().startSession();
+        if (error.isNotEmpty())
+        {
+            ok = false;
+            notes << "autopilot: " << error << "; ";
+        }
+        juce::Timer::callAfterDelay (2500, [this, report, ok, notes]
+        {
+            auto& m = window->content();
+            auto okNow = ok;
+            auto notesNow = notes;
+            const auto& ai = m.appServices().autoDj().status();
+            if (ai.phase == control::AutoDjStatus::Phase::error || ai.phase == control::AutoDjStatus::Phase::idle
+                || ai.currentId == 0)
+            {
+                okNow = false;
+                notesNow << "autopilot did not start a track (" << juce::String::fromUTF8 (ai.message.c_str()) << "); ";
+            }
+            finishSmoke (report, okNow, notesNow);
+        });
+    }
+
+    void finishSmoke (const juce::File& report, bool ok, juce::String notes)
+    {
+        {
             auto& m = window->content();
             if (screenshotDir != juce::File())
                 saveScreenshots (m);
@@ -188,7 +234,7 @@ private:
             report.replaceWithText (text);
             setApplicationReturnValue (ok ? 0 : 1);
             quit();
-        });
+        }
     }
 
     /** Renders every page to PNG (used for documentation and visual checks in CI). */

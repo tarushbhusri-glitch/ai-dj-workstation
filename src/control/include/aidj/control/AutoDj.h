@@ -86,8 +86,10 @@ public:
     void extend();
     /** Co-pilot: accept the suggestion (0) or choose one of the alternatives by track id. */
     void approveNext (std::int64_t trackId = 0);
-    /** Re-reads the library (after a scan / analysis); cheap to call. */
+    /** Re-reads the library (after a scan / analysis). */
     void refreshLibrary();
+    /** Marks the library as changed; it is re-read before the next choice. Cheap. */
+    void markLibraryChanged() noexcept { libraryDirty = true; }
 
     /** Advances the state machine. Call from the message thread every ~50 ms. */
     void tick();
@@ -135,6 +137,7 @@ private:
     std::int64_t currentSessionTrack = 0;
     int loadFailures = 0;
     bool synchronous = false;
+    bool libraryDirty = false;
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 };
 

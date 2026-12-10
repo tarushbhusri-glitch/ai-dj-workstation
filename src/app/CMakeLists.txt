@@ -17,6 +17,7 @@ target_sources(AiDjWorkstation PRIVATE
     MainComponent.cpp
     MixerPanel.cpp
     SettingsPage.cpp
+    StudioPage.cpp
     Theme.cpp
     TrackBrowser.cpp
     WaveformView.cpp

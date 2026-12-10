@@ -10,6 +10,7 @@
 #include "aidj/audio/DeviceSettings.h"
 #include "aidj/control/AnalysisService.h"
 #include "aidj/control/AppPaths.h"
+#include "aidj/control/AutoDj.h"
 #include "aidj/control/DeckController.h"
 #include "aidj/control/LibraryScanner.h"
 #include "aidj/control/TrackLoadService.h"
@@ -40,6 +41,7 @@ public:
     [[nodiscard]] control::TrackLoadService& loader() noexcept { return trackLoader; }
     [[nodiscard]] control::AnalysisService& analysis() noexcept { return *analysisService; }
     [[nodiscard]] control::DeckController& deck (int index) noexcept { return *decks[static_cast<std::size_t> (index)]; }
+    [[nodiscard]] control::AutoDj& autoDj() noexcept { return *autoDjController; }
 
     [[nodiscard]] const juce::String& audioError() const noexcept { return deviceError; }
     [[nodiscard]] juce::String deviceSummary() { return audio::describeCurrentDevice (deviceManager); }
@@ -51,6 +53,10 @@ public:
 
     /** Imports a file synchronously on the calling (message) thread. Returns the track id or 0. */
     std::int64_t importNow (const juce::File& file, juce::String* error = nullptr);
+
+    /** Writes synthetic demo tracks into the data folder, imports them and queues their analysis.
+        Returns the number of tracks added. */
+    int createDemoTracks (int count = 4, bool shortTracks = false);
 
 private:
     void timerCallback() override;
@@ -66,6 +72,7 @@ private:
     std::unique_ptr<control::LibraryScanner> libraryScanner;
     std::unique_ptr<control::AnalysisService> analysisService;
     std::array<std::unique_ptr<control::DeckController>, kNumDecks> decks;
+    std::unique_ptr<control::AutoDj> autoDjController;
 
     struct ScannerListener;
     std::unique_ptr<ScannerListener> scannerListener;

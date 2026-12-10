@@ -77,9 +77,16 @@ jobs:
         run: |
           $exe = "build/windows/src/app/AiDjWorkstation_artefacts/Release/AiDjWorkstation.exe"
           $p = Start-Process -FilePath $exe -ArgumentList '--smoke-test', 'smoke-report.txt', 'tests/fixtures/sine_440hz_1s.mp3', '--screenshots', 'screenshots' -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "App did not exit within 60 s" }
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "App did not exit within 120 s" }
           Get-Content smoke-report.txt
           if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
+
+      - name: Autopilot demo set (AI DJ mixes 4 synthetic tracks offline; must stay on the beat)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force autopilot-demo | Out-Null
+          & build/windows/src/tools/Release/aidj_automix.exe --demo 4 --minutes 14 --request "house, build up, long blends" --out autopilot-demo/autopilot-demo-mix.wav | Tee-Object autopilot-demo/autopilot-report.txt
+          if ($LASTEXITCODE -ne 0) { throw "Autopilot demo failed" }
 
       - name: Device discovery report
         shell: pwsh
@@ -94,6 +101,7 @@ jobs:
           Copy-Item build/windows/src/app/AiDjWorkstation_artefacts/Release/AiDjWorkstation.exe dist/
           Copy-Item build/windows/src/tools/Release/aidj_playcheck.exe dist/
           Copy-Item build/windows/src/tools/Release/aidj_analyze.exe dist/
+          Copy-Item build/windows/src/tools/Release/aidj_automix.exe dist/
           Copy-Item tests/fixtures/sine_440hz_1s.mp3 dist/
           Copy-Item README.md dist/
           Copy-Item docs/DEPENDENCY_LICENCES.md dist/
@@ -109,4 +117,12 @@ jobs:
         with:
           name: ${{ matrix.artifact }}-screenshots
           path: screenshots/
+          if-no-files-found: ignore
+
+      - name: Upload Autopilot demo mix
+        if: always() && matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: AiDjWorkstation-autopilot-demo-mix
+          path: autopilot-demo/
           if-no-files-found: ignore

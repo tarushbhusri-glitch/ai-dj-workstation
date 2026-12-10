@@ -1,5 +1,7 @@
 #include "AppServices.h"
 
+#include "aidj/control/DemoLibrary.h"
+
 namespace aidj::app
 {
 
@@ -28,10 +30,15 @@ AppServices::AppServices (control::AppPaths paths, bool openAudio)
         for (auto& d : decks)
             if (d != nullptr && d->trackId() == id)
                 d->refreshAnalysis();
+        if (autoDjController != nullptr)
+            autoDjController->markLibraryChanged();
         libraryChanged();
     };
     for (int i = 0; i < kNumDecks; ++i)
         decks[static_cast<std::size_t> (i)] = std::make_unique<control::DeckController> (i, audioEngine, *database, trackLoader);
+
+    autoDjController = std::make_unique<control::AutoDj> (audioEngine, *database, trackLoader,
+                                                          std::array<control::DeckController*, 2> { decks[0].get(), decks[1].get() });
 
     scannerListener = std::make_unique<ScannerListener> (*this);
     libraryScanner->addChangeListener (scannerListener.get());
@@ -49,7 +56,7 @@ AppServices::AppServices (control::AppPaths paths, bool openAudio)
         audioEngine.prepareToPlay (512, 44100.0);
     }
 
-    startTimerHz (10);   // garbage collection of retired tracks / scripts
+    startTimerHz (20);   // Autopilot bookkeeping, garbage collection of retired tracks / scripts
     analysisService->start();
 }
 
@@ -65,6 +72,7 @@ AppServices::~AppServices()
         deviceManager.closeAudioDevice();
     }
     analysisService.reset();
+    autoDjController.reset();
     for (auto& d : decks)
         d.reset();
     libraryScanner.reset();
@@ -98,8 +106,19 @@ std::int64_t AppServices::importNow (const juce::File& file, juce::String* error
     return id;
 }
 
+int AppServices::createDemoTracks (int count, bool shortTracks)
+{
+    const auto files = control::writeDemoLibrary (appPaths.dataDir.getChildFile ("Demo tracks"), count, shortTracks);
+    int added = 0;
+    for (const auto& f : files)
+        if (importNow (f) != 0)
+            ++added;
+    return added;
+}
+
 void AppServices::timerCallback()
 {
+    autoDjController->tick();
     audioEngine.collectGarbage();
 }
 

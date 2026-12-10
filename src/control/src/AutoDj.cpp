@@ -65,6 +65,7 @@ bool AutoDj::active() const noexcept
 
 void AutoDj::refreshLibrary()
 {
+    libraryDirty = false;
     library.clear();
     for (const auto& r : db.tracks())
     {
@@ -267,6 +268,8 @@ void AutoDj::chooseNext()
 {
     if (! selector || state.currentDeck < 0)
         return;
+    if (libraryDirty)
+        refreshLibrary();
     const auto cur = engine.snapshot (state.currentDeck);
     const auto ratio = cur.tempoRatio > 0.0 ? cur.tempoRatio : 1.0;
     const auto remaining = cur.lengthSeconds > 0.0 ? (cur.lengthSeconds - cur.positionSeconds) / ratio : 0.0;
