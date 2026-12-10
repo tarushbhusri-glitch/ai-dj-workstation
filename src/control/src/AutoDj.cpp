@@ -28,6 +28,22 @@ const char* toString (Phase phase) noexcept
     return "idle";
 }
 
+const char* toString (DjMode mode) noexcept
+{
+    return mode == DjMode::autopilot ? "Autopilot" : "Co-pilot";
+}
+
+const char* toString (CopilotLevel level) noexcept
+{
+    switch (level)
+    {
+        case CopilotLevel::suggest: return "suggest only";
+        case CopilotLevel::prepare: return "suggest and prepare the deck";
+        case CopilotLevel::mixOnApproval: return "mix when I approve";
+    }
+    return "mix when I approve";
+}
+
 struct AutoDj::Planned
 {
     brain::TransitionPlan plan;
@@ -70,6 +86,8 @@ void AutoDj::refreshLibrary()
     for (const auto& r : db.tracks())
     {
         if (r.status != data::TrackStatus::ok || r.analysisStatus != core::AnalysisStatus::done)
+            continue;
+        if (! sourceIds.empty() && ! std::binary_search (sourceIds.begin(), sourceIds.end(), r.id))
             continue;
         auto a = db.analysis (r.id);
         if (! a)
@@ -117,13 +135,26 @@ void AutoDj::changed()
         onChange();
 }
 
-std::string AutoDj::start (const brain::SessionRequest& req, DjMode mode, std::uint64_t seed)
+bool AutoDj::aiMixes() const noexcept
+{
+    return state.mode == DjMode::autopilot || state.copilotLevel == CopilotLevel::mixOnApproval;
+}
+
+bool AutoDj::aiLoads() const noexcept
+{
+    return state.mode == DjMode::autopilot || state.copilotLevel != CopilotLevel::suggest;
+}
+
+std::string AutoDj::start (const brain::SessionRequest& req, DjMode mode, std::uint64_t seed, std::vector<std::int64_t> onlyTracks)
 {
     if (active())
         stop (false);
+    sourceIds = std::move (onlyTracks);
+    std::sort (sourceIds.begin(), sourceIds.end());
     refreshLibrary();
     if (library.empty())
-        return "No analysed tracks yet. Add music to the library and wait for the analysis to finish.";
+        return sourceIds.empty() ? "No analysed tracks yet. Add music to the library and wait for the analysis to finish."
+                                 : "None of the tracks in this playlist has been analysed yet.";
 
     request = req;
     if (seed == 0)
@@ -136,8 +167,10 @@ std::string AutoDj::start (const brain::SessionRequest& req, DjMode mode, std::u
     plan.reset();
     nextLoaded = nextLoading = approved = false;
     loadFailures = 0;
+    const auto level = state.copilotLevel;
     state = {};
     state.mode = mode;
+    state.copilotLevel = level;
     state.request = request.describe();
     state.sessionTargetSeconds = request.durationMinutes * 60.0;
 
@@ -316,7 +349,8 @@ void AutoDj::chooseNext()
     state.transitionSummary.clear();
     state.transitionReasons.clear();
     state.secondsUntilTransition = -1.0;
-    loadNext();
+    if (aiLoads())
+        loadNext();
 }
 
 void AutoDj::loadNext()
@@ -348,13 +382,13 @@ void AutoDj::loadNext()
             return;
         }
         nextLoaded = true;
-        if (approved)
-            armTransition (false);
+        if (approved || ! aiMixes())
+            armTransition (false);   // in "prepare" Co-pilot this only cues the deck and shows the plan
         changed();
     });
 }
 
-void AutoDj::armTransition (bool mixNowRequested, double notBefore)
+void AutoDj::armTransition (bool mixNowRequested, double notBefore, bool perform)
 {
     if (! next || ! nextLoaded || state.currentDeck < 0)
         return;
@@ -397,6 +431,23 @@ void AutoDj::armTransition (bool mixNowRequested, double notBefore)
         return;
     }
 
+    if (! aiMixes() && ! perform)
+    {
+        // Co-pilot "prepare": cue the incoming deck at the entry point, tempo-matched, at full
+        // volume and flat EQ; show the plan; the user performs the mix.
+        for (const auto& c : p.setup)
+            if (c.type == CommandType::seek || c.type == CommandType::setTempo || c.type == CommandType::setKeyLock
+                || c.type == CommandType::syncOff)
+                (void) engine.post (c);
+        resetDeckMixer (to);
+        state.transitionSummary = "Suggested: " + p.summary;
+        state.transitionReasons = p.reasons;
+        state.secondsUntilTransition = p.secondsUntilStart (snap.positionSeconds, req.fromRatio);
+        state.phase = approved ? Phase::playing : Phase::awaitingApproval;
+        if (approved)
+            setMessage (std::string ("Ready on deck ") + (to == 0 ? "A" : "B") + ": mix it in when you like (or press Mix now)");
+        return;
+    }
     for (const auto& c : p.setup)
         (void) engine.post (c);
     auto pl = std::make_unique<Planned>();
@@ -558,7 +609,16 @@ void AutoDj::tick()
             return;
         }
     }
-    else if (! curSnap.playing && curSnap.loaded && curSnap.positionSeconds >= curSnap.lengthSeconds - 0.25)
+    else if (const auto other = engine.snapshot (1 - cur); other.playing && ! curSnap.playing && other.loaded)
+    {
+        // The user mixed into the other deck themselves (Co-pilot suggest / prepare, or a manual
+        // override): follow them.
+        adoptManualTransition (1 - cur);
+        changed();
+        return;
+    }
+    else if (! curSnap.playing && curSnap.loaded && curSnap.positionSeconds >= curSnap.lengthSeconds - 0.25
+             && (aiMixes() || state.phase == Phase::finishing))
     {
         // Safety net: the track ended and no transition is armed.
         if (next && nextLoaded)
@@ -582,12 +642,12 @@ void AutoDj::tick()
         changed();
         return;
     }
-    else if (next && nextLoaded && approved && ! plan && state.phase != Phase::finishing)
+    else if (next && nextLoaded && approved && aiMixes() && ! plan && state.phase != Phase::finishing)
     {
         armTransition (false);
         dirty = true;
     }
-    else if (next && ! nextLoaded && ! nextLoading)
+    else if (next && ! nextLoaded && ! nextLoading && aiLoads())
     {
         loadNext();   // the other deck was still busy earlier
     }
@@ -613,6 +673,95 @@ void AutoDj::skipNext()
     next.reset();
     setMessage ("Choosing a different next track");
     chooseNext();
+    changed();
+}
+
+void AutoDj::adoptManualTransition (int newDeck)
+{
+    const auto newId = decks[static_cast<std::size_t> (newDeck)]->trackId();
+    data::TransitionRecord rec;
+    rec.sessionId = state.sessionId;
+    rec.outgoingTrackId = state.currentId;
+    rec.incomingTrackId = newId;
+    rec.technique = "manual";
+    rec.status = "done";
+    rec.userOverride = true;
+    rec.explanation = next && next->trackId == newId ? "you mixed in the AI's suggestion" : "you chose and mixed this track";
+    db.addTransition (rec);
+    db.addSessionOverride (state.sessionId);
+    if (! next || next->trackId != newId)
+        db.addFeedback ("manual_choice", "track", newId);
+    if (currentSessionTrack != 0)
+        db.endSessionTrack (currentSessionTrack, false);
+    currentSessionTrack = db.addSessionTrack (state.sessionId, newId, next && next->trackId == newId ? "ai" : "user");
+    db.markPlayed (newId);
+    played.push_back (newId);
+    if (const auto* c = candidate (newId))
+        recentArtists.push_back (c->artist);
+    state.currentDeck = newDeck;
+    state.currentId = newId;
+    state.currentTitle.clear();
+    if (const auto r = db.track (newId))
+        state.currentTitle = chosenTitle (*r);
+    state.transitionsDone++;
+    state.tracksPlayed++;
+    next.reset();
+    nextLoaded = false;
+    state.nextId = 0;
+    state.nextTitle.clear();
+    state.phase = Phase::playing;
+    setMessage ("Following your mix: now playing " + state.currentTitle);
+    chooseNext();
+}
+
+void AutoDj::setMode (DjMode mode)
+{
+    if (! active() || state.mode == mode)
+    {
+        state.mode = mode;
+        changed();
+        return;
+    }
+    state.mode = mode;
+    if (mode == DjMode::autopilot)
+    {
+        approved = true;
+        if (state.phase == Phase::awaitingApproval)
+            state.phase = Phase::playing;
+        if (next && ! nextLoaded && ! nextLoading)
+            loadNext();
+        else if (next && nextLoaded && ! plan)
+            armTransition (false);
+        setMessage ("Autopilot: the AI is mixing");
+    }
+    else
+    {
+        if (plan && ! plan->started)
+        {
+            cancelTransition ("cancelled");
+            approved = false;
+            if (next && nextLoaded)
+                armTransition (false);   // re-shows the suggestion (and cues it in "prepare")
+        }
+        approved = plan != nullptr;   // a mix already running finishes on its own
+        if (next && ! plan)
+            state.phase = Phase::awaitingApproval;
+        setMessage ("Co-pilot: the AI suggests, you decide");
+    }
+    changed();
+}
+
+void AutoDj::setCopilotLevel (CopilotLevel level)
+{
+    state.copilotLevel = level;
+    if (active() && state.mode == DjMode::copilot && ! (plan && plan->started))
+    {
+        cancelTransition ("cancelled");
+        if (next && aiLoads() && ! nextLoaded && ! nextLoading)
+            loadNext();
+        else if (next && nextLoaded)
+            armTransition (false);
+    }
     changed();
 }
 
@@ -671,7 +820,9 @@ void AutoDj::approveNext (std::int64_t trackId)
     approved = true;
     if (state.phase == Phase::awaitingApproval)
         state.phase = Phase::playing;
-    if (nextLoaded && ! plan)
+    if (! nextLoaded && ! nextLoading)
+        loadNext();   // "suggest only": approving loads it for you
+    else if (nextLoaded && ! plan)
         armTransition (false);
     changed();
 }
@@ -691,7 +842,7 @@ void AutoDj::mixNow()
     approved = true;
     cancelTransition ("overridden");
     db.addSessionOverride (state.sessionId);
-    armTransition (true);
+    armTransition (true, -1.0, true);   // the user asked the AI to perform this mix, whatever the level
     changed();
 }
 

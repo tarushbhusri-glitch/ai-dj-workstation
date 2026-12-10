@@ -16,7 +16,8 @@ namespace aidj::app
 class MainComponent final : public juce::Component,
                             public juce::DragAndDropContainer,
                             public juce::FileDragAndDropTarget,
-                            private juce::Timer
+                            private juce::Timer,
+                            private juce::ChangeListener
 {
 public:
     enum class Page { home, library, playlists, studio, decks, history, settings };
@@ -45,6 +46,9 @@ public:
 
 private:
     void timerCallback() override;
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void applyInterfaceLevel();
+    bool beginnerApplied = false, levelKnown = false;
 
     Theme theme;
     std::unique_ptr<AppServices> services;
@@ -66,7 +70,7 @@ private:
     std::unique_ptr<StudioPage> studio;
     std::unique_ptr<PlaceholderPage> history;
 
-    juce::Label statusLabel, analysisLabel, deviceLabel, cpuLabel;
+    juce::Label statusLabel, analysisLabel, modeLabel, deviceLabel, cpuLabel;
     juce::uint32 statusTime = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)

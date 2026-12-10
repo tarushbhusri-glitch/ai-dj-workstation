@@ -38,6 +38,17 @@ MainComponent::MainComponent (control::AppPaths paths, bool openAudio)
     home->onImport = [this] { showPage (Page::library); library->chooseFolderToImport(); };
     home->onOpenDecks = [this] { showPage (Page::decks); };
     home->onOpenLibrary = [this] { showPage (Page::library); };
+    home->onOpenStudio = [this] { showPage (Page::studio); };
+    home->onStartMixing = [this] (const juce::String& request) {
+        showPage (Page::studio);
+        const auto text = request.isNotEmpty() ? request
+                        : services->lastRequest().isNotEmpty() ? services->lastRequest()
+                                                               : juce::String ("1 hour, build to a peak and then ease off, long blends");
+        const auto error = services->startAi (control::DjMode::autopilot, text);
+        setStatus (error.isEmpty() ? juce::String ("Autopilot started: ") + text : error, error.isEmpty() ? Colours::ai : Colours::warning);
+    };
+    services->addChangeListener (this);
+    applyInterfaceLevel();
 
     for (auto* c : std::initializer_list<juce::Component*> { home.get(), library.get(), decksPage.get(), settings.get(),
                                                               studio.get(), history.get() })
@@ -73,6 +84,9 @@ MainComponent::MainComponent (control::AppPaths paths, bool openAudio)
     addAndMakeVisible (cpuLabel);
     styleValue (analysisLabel, Fonts::small(), Colours::ai, juce::Justification::centredRight);
     addAndMakeVisible (analysisLabel);
+    styleValue (modeLabel, Fonts::label(), Colours::textMuted, juce::Justification::centredLeft);
+    modeLabel.setTooltip ("AI mode. Switch on the Professional Decks or AI DJ Studio page. Shift+Esc = emergency stop.");
+    addAndMakeVisible (modeLabel);
 
     if (services->audioError().isNotEmpty())
         setStatus ("Audio device problem: " + services->audioError() + ". Choose a device in Settings.", Colours::error);
@@ -89,6 +103,7 @@ MainComponent::MainComponent (control::AppPaths paths, bool openAudio)
 MainComponent::~MainComponent()
 {
     stopTimer();
+    services->removeChangeListener (this);
     home.reset();
     library.reset();
     decksPage.reset();
@@ -229,6 +244,7 @@ void MainComponent::resized()
     auto status = area.removeFromBottom (kStatusHeight).reduced (12, 0);
     cpuLabel.setBounds (status.removeFromRight (90));
     analysisLabel.setBounds (status.removeFromRight (std::min (360, status.getWidth() / 3)));
+    modeLabel.setBounds (status.removeFromLeft (230));
     deviceLabel.setBounds (status.removeFromRight (std::min (440, status.getWidth() / 2)));
     statusLabel.setBounds (status);
 
@@ -243,6 +259,12 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (code >= juce::KeyPress::F1Key && code <= juce::KeyPress::F7Key)
     {
         showPage (static_cast<Page> (code - juce::KeyPress::F1Key));
+        return true;
+    }
+    if (code == juce::KeyPress::escapeKey && key.getModifiers().isShiftDown())
+    {
+        services->autoDj().emergencyStop();
+        setStatus ("Emergency stop: master faded out", Colours::error);
         return true;
     }
     if (page == Page::decks)
@@ -271,8 +293,40 @@ void MainComponent::filesDropped (const juce::StringArray& files, int, int)
     setStatus ("Importing " + juce::String (files.size()) + " item(s)...");
 }
 
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    applyInterfaceLevel();
+}
+
+void MainComponent::applyInterfaceLevel()
+{
+    const bool beginner = services->beginnerInterface();
+    if (levelKnown && beginner == beginnerApplied)
+        return;
+    levelKnown = true;
+    beginnerApplied = beginner;
+    decksPage->setSimpleMode (beginner);
+}
+
 void MainComponent::timerCallback()
 {
+    {
+        const auto& ai = services->autoDj().status();
+        juce::String mode = "MANUAL";
+        juce::Colour colour = Colours::textMuted;
+        if (services->autoDj().active())
+        {
+            mode = ai.mode == control::DjMode::autopilot ? "AUTOPILOT" : "CO-PILOT";
+            colour = Colours::ai;
+            if (ai.phase == control::AutoDjStatus::Phase::mixing)
+                mode << "  mixing";
+            else if (ai.secondsUntilTransition >= 0.0)
+                mode << "  next mix in " << juce::String (juce::roundToInt (ai.secondsUntilTransition) / 60) << ":"
+                     << juce::String (juce::roundToInt (ai.secondsUntilTransition) % 60).paddedLeft ('0', 2);
+        }
+        modeLabel.setText (mode, juce::dontSendNotification);
+        modeLabel.setColour (juce::Label::textColourId, colour);
+    }
     auto& dm = services->devices();
     deviceLabel.setText (dm.getCurrentAudioDevice() != nullptr ? services->deviceSummary() : juce::String ("No audio device"),
                          juce::dontSendNotification);

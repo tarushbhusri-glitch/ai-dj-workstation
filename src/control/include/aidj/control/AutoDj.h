@@ -25,6 +25,17 @@ namespace aidj::control
 
 enum class DjMode { autopilot, copilot };
 
+/** How much the AI does in Co-pilot (spec 10.2 "configurable levels of automation"). */
+enum class CopilotLevel
+{
+    suggest,          // recommends the next track and the transition; you load and mix
+    prepare,          // also loads it on the free deck, cued at the entry point and tempo-matched; you mix
+    mixOnApproval     // also performs the planned transition once you approve it
+};
+
+[[nodiscard]] const char* toString (DjMode mode) noexcept;
+[[nodiscard]] const char* toString (CopilotLevel level) noexcept;
+
 struct AutoDjStatus
 {
     enum class Phase
@@ -42,6 +53,7 @@ struct AutoDjStatus
 
     Phase phase = Phase::idle;
     DjMode mode = DjMode::autopilot;
+    CopilotLevel copilotLevel = CopilotLevel::mixOnApproval;
     std::string message;               // last notable event, plain English
     std::string request;               // parsed request summary
     double sessionSeconds = 0.0;       // time since the session started
@@ -71,8 +83,15 @@ public:
             std::array<DeckController*, 2> decks);
     ~AutoDj();
 
-    /** Starts a session. Returns an error text (empty = started). */
-    std::string start (const brain::SessionRequest& request, DjMode mode = DjMode::autopilot, std::uint64_t seed = 0);
+    /** Starts a session. `onlyTracks` limits the AI to those tracks (a playlist); empty = whole
+        library. A deck that is already playing is taken over without interrupting it.
+        Returns an error text (empty = started). */
+    std::string start (const brain::SessionRequest& request, DjMode mode = DjMode::autopilot, std::uint64_t seed = 0,
+                       std::vector<std::int64_t> onlyTracks = {});
+    /** Switches between Autopilot and Co-pilot during a session without touching the audio
+        (spec 10: "switch modes without restarting the session"). */
+    void setMode (DjMode mode);
+    void setCopilotLevel (CopilotLevel level);
     /** Ends the session; the current track keeps playing unless `stopMusic`. */
     void stop (bool stopMusic = false);
     /** Cancels any transition and fades the master out within a second (spec: emergency stop). */
@@ -111,7 +130,10 @@ private:
     [[nodiscard]] double sessionSeconds() const;
     void chooseNext();
     void loadNext();
-    void armTransition (bool mixNowRequested, double notBefore = -1.0);
+    void adoptManualTransition (int newDeck);
+    [[nodiscard]] bool aiMixes() const noexcept;
+    [[nodiscard]] bool aiLoads() const noexcept;
+    void armTransition (bool mixNowRequested, double notBefore = -1.0, bool perform = false);
     void cancelTransition (const char* status);
     void finishTransition();
     void startOnDeck (int deck, bool immediate);
@@ -129,7 +151,7 @@ private:
     std::optional<brain::TrackSelector> selector;
     brain::SessionRequest request;
     std::vector<brain::Candidate> library;
-    std::vector<std::int64_t> played, rejected;
+    std::vector<std::int64_t> played, rejected, sourceIds;
     std::vector<std::string> recentArtists;
     std::optional<brain::Choice> next;
     bool nextLoaded = false, nextLoading = false, approved = false;

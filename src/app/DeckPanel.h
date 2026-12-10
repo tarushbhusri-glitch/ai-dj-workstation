@@ -29,6 +29,11 @@ public:
     /** Requests a library track to load onto this deck (shows errors in the panel). */
     void load (std::int64_t trackId);
 
+    /** Beginner interface (spec 12.2): hides hot cues, loops, beat jump, grid editing, key shift,
+        nudge and tempo range, leaving play / cue / sync / tempo / key lock. */
+    void setSimpleMode (bool simple);
+    [[nodiscard]] bool isSimpleMode() const noexcept { return simpleMode; }
+
     std::function<void (const juce::File&, int deck)> onFileDropped;
     std::function<void (const juce::String&)> onMessage;
     /** A library row was dragged onto the deck. */
@@ -56,6 +61,7 @@ private:
     juce::Colour colour;
 
     juce::Label titleLabel, artistLabel, bpmLabel, tempoLabel, keyLabel, timeLabel, remainLabel, statusLabel;
+    bool simpleMode = false;
     juce::TextButton gridButton { "GRID" };
     void showGridMenu();
     OverviewWaveform overview;

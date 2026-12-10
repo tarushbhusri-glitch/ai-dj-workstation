@@ -148,8 +148,11 @@ Choice TrackSelector::evaluate (const Candidate& c, const SelectionContext& ctx)
     {
         // Opening track: energy fit to the start of the arc, request fit, rating.
         ch.score = 100.0 * (0.5 * energyFit + 0.25 * requestFit + 0.15 * rating + 0.1 * variety);
-        if (energyFit > 0.7)
-            extra.emplace_back (energyFit, "right energy to open the set");
+        extra.emplace_back (energyFit, energyFit > 0.7 ? "right energy to open the set"
+                                       : c.energy() > ch.targetEnergy ? "the calmest good fit to open with"
+                                                                      : "the liveliest good fit to open with");
+        if (c.analysis != nullptr && c.analysis->hasBeatgrid())
+            extra.emplace_back (0.5, "steady beat grid (" + std::to_string (static_cast<int> (std::lround (c.bpm()))) + " BPM)");
     }
     else
     {

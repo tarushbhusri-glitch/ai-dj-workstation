@@ -10,6 +10,33 @@ public:
         : page (p), services (p.services),
           deviceSelector (services.devices(), 0, 0, 2, 4, false, false, true, false)
     {
+        styleValue (interfaceHeading, Fonts::title());
+        interfaceHeading.setText ("Interface and AI DJ", juce::dontSendNotification);
+        addAndMakeVisible (interfaceHeading);
+        levelBox.addItem ("Beginner: simple decks, the essentials only", 1);
+        levelBox.addItem ("Professional: hot cues, loops, beat jump, grid editing, key shift", 2);
+        levelBox.onChange = [this] {
+            services.setBeginnerInterface (levelBox.getSelectedId() == 1);
+            if (page.onMessage)
+                page.onMessage (levelBox.getSelectedId() == 1 ? "Beginner interface" : "Professional interface");
+        };
+        addAndMakeVisible (levelBox);
+        copilotBox.addItem ("Co-pilot suggests only (you load and mix)", 1);
+        copilotBox.addItem ("Co-pilot suggests and prepares the free deck (you mix)", 2);
+        copilotBox.addItem ("Co-pilot mixes when you approve", 3);
+        copilotBox.onChange = [this] {
+            const auto level = static_cast<control::CopilotLevel> (copilotBox.getSelectedId() - 1);
+            services.autoDj().setCopilotLevel (level);
+            services.db().setSetting ("ai.copilotLevel", std::to_string (copilotBox.getSelectedId() - 1));
+        };
+        addAndMakeVisible (copilotBox);
+        styleCaption (levelCaption);
+        levelCaption.setText ("INTERFACE", juce::dontSendNotification);
+        styleCaption (copilotCaption);
+        copilotCaption.setText ("CO-PILOT AUTOMATION LEVEL", juce::dontSendNotification);
+        addAndMakeVisible (levelCaption);
+        addAndMakeVisible (copilotCaption);
+
         for (auto* l : { &audioHeading, &libraryHeading, &privacyHeading, &aboutHeading })
         {
             styleValue (*l, Fonts::title());
@@ -92,6 +119,8 @@ public:
 
     void refresh()
     {
+        levelBox.setSelectedId (services.beginnerInterface() ? 1 : 2, juce::dontSendNotification);
+        copilotBox.setSelectedId (static_cast<int> (services.autoDj().status().copilotLevel) + 1, juce::dontSendNotification);
         folders = services.db().watchFolders();
         watchList.updateContent();
         watchList.repaint();
@@ -118,6 +147,17 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced (Spacing::outer);
+        interfaceHeading.setBounds (area.removeFromTop (30));
+        {
+            auto row = area.removeFromTop (18 + Spacing::controlHeight).withWidth (std::min (area.getWidth(), 900));
+            auto left = row.removeFromLeft (row.getWidth() / 2 - 8);
+            row.removeFromLeft (16);
+            levelCaption.setBounds (left.removeFromTop (18));
+            levelBox.setBounds (left);
+            copilotCaption.setBounds (row.removeFromTop (18));
+            copilotBox.setBounds (row);
+        }
+        area.removeFromTop (24);
         audioHeading.setBounds (area.removeFromTop (30));
         audioHelp.setBounds (area.removeFromTop (36));
         deviceSelector.setBounds (area.removeFromTop (300).withWidth (std::min (area.getWidth(), 620)));
@@ -141,11 +181,13 @@ public:
         about.setBounds (area.removeFromTop (60));
     }
 
-    static constexpr int kHeight = 980;
+    static constexpr int kHeight = 1080;
 
 private:
     SettingsPage& page;
     AppServices& services;
+    juce::Label interfaceHeading, levelCaption, copilotCaption;
+    juce::ComboBox levelBox, copilotBox;
     juce::Label audioHeading, libraryHeading, privacyHeading, aboutHeading, audioHelp, deviceStatus, watchCaption,
                 dataInfo, privacyInfo, about;
     juce::AudioDeviceSelectorComponent deviceSelector;

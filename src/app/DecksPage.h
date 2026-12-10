@@ -2,6 +2,7 @@
 // Professional Decks page (spec 12.3): two scrolling waveforms on top, deck A | mixer | deck B,
 // and a compact library browser underneath.
 
+#include "AiAssistantPanel.h"
 #include "DeckPanel.h"
 #include "MixerPanel.h"
 #include "TrackBrowser.h"
@@ -21,6 +22,9 @@ public:
 
     DeckPanel& deckPanel (int i) { return *decks[static_cast<std::size_t> (i)]; }
     TrackBrowser& browser() { return trackBrowser; }
+    AiAssistantPanel& assistant() { return aiPanel; }
+    /** Beginner interface: simpler decks (spec 12.2). */
+    void setSimpleMode (bool simple);
 
     void resized() override;
     void paint (juce::Graphics& g) override;
@@ -34,6 +38,8 @@ private:
     std::array<ScrollingWaveform, 2> waves;
     MixerPanel mixer;
     TrackBrowser trackBrowser;
+    AiAssistantPanel aiPanel;
+    int aiRefreshCounter = 0;
 };
 
 } // namespace aidj::app

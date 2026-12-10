@@ -54,6 +54,22 @@ public:
     /** Imports a file synchronously on the calling (message) thread. Returns the track id or 0. */
     std::int64_t importNow (const juce::File& file, juce::String* error = nullptr);
 
+    //== AI DJ =================================================================
+    /** The last set request the user typed (kept between runs). */
+    [[nodiscard]] juce::String lastRequest();
+    /** Starts Autopilot / Co-pilot with `request` (or the last request), optionally limited to a
+        playlist (0 = whole library). Returns an error text, empty on success. */
+    juce::String startAi (control::DjMode mode, const juce::String& request = {}, std::int64_t playlistId = 0);
+    /** Manual mode: the AI lets go; the music keeps playing. */
+    void stopAi() { autoDjController->stop (false); }
+    /** Switches mode from anywhere (decks page, studio, shortcuts) without interrupting audio. */
+    juce::String switchMode (int mode);   // 0 manual, 1 co-pilot, 2 autopilot
+    [[nodiscard]] int currentMode() const;   // same numbering
+
+    //== Interface level (spec 12.2 / 12.3) =======================================
+    [[nodiscard]] bool beginnerInterface();
+    void setBeginnerInterface (bool beginner);
+
     /** Writes synthetic demo tracks into the data folder, imports them and queues their analysis.
         Returns the number of tracks added. */
     int createDemoTracks (int count = 4, bool shortTracks = false);

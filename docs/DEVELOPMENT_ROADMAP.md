@@ -78,6 +78,18 @@ source-separation model; the well-known ones (Demucs, Spleeter/Open-Unmix weight
 MUSDB18) have non-commercial training-data terms, so none is bundled (see AI_RESEARCH.md). The
 engine and planner are ready for a stem layer once a commercially usable model is chosen.
 
-## M5-M7
+## M5 - Multiple operating modes (complete)
+
+Manual, Co-pilot and Autopilot share one engine and switch at any moment without touching the
+audio: switching to Autopilot adopts the playing deck, switching to Co-pilot turns a planned mix
+back into a suggestion, switching to Manual lets a running transition finish on its own.
+Co-pilot has three automation levels (suggest only; suggest and prepare the free deck; mix when
+approved). When the user mixes by hand, the AI follows and records it. Mode switch and a
+collapsible AI assistant strip on the Professional Decks page, mode in the status bar, Shift+Esc
+emergency stop. Beginner interface (default): Home with START MIXING / Create a Mix / Continue a
+Mix / Explore Music, simple pickers in AI DJ Studio (genre, mood, energy, length, style, playlist),
+simplified decks; Professional interface adds hot cues, loops, beat jump, grid editing, key shift.
+
+## M6-M7
 
 As in the master spec Part 18. Detailed plans are written when the previous milestone closes.

@@ -3,6 +3,7 @@
 #include "aidj/analysis/DemoTrack.h"
 #include "aidj/control/AnalysisService.h"
 #include "aidj/control/AutoDj.h"
+#include "aidj/control/DemoLibrary.h"
 #include "aidj/control/DeckController.h"
 #include "aidj/control/LibraryScanner.h"
 
@@ -567,5 +568,125 @@ TEST_CASE ("Advanced transitions run through the real engine: loop-out and build
         // The outgoing deck stopped at the end of its drop; the incoming is past the start of its drop.
         CHECK_THAT (engine.snapshot (0).positionSeconds, WithinAbs (a.analysis->sections[2].end, 0.1));
         CHECK (engine.snapshot (1).positionSeconds > b.analysis->sections[2].start);
+    }
+}
+
+TEST_CASE ("Switching between Manual, Autopilot and Co-pilot never interrupts the music", "[control][modes]")
+{
+    Env env;
+    data::LibraryDatabase db (control::toStdPath (env.paths.databaseFile()));
+    control::LibraryScanner scanner (env.paths);
+    control::ScanReport report;
+    audio::TrackLoader decoder;
+    std::vector<std::int64_t> ids;
+    for (const auto& f : control::writeDemoLibrary (env.music, 3, true))
+    {
+        const auto id = scanner.importOne (db, f, report);
+        REQUIRE (control::AnalysisService::analyseTrack (db, decoder, id));
+        ids.push_back (id);
+    }
+
+    audio::AudioEngine engine;
+    const double sr = 44100.0;
+    const int block = 512;
+    engine.prepareToPlay (block, sr);
+    control::TrackLoadService loader;
+    control::DeckController deckA (0, engine, db, loader), deckB (1, engine, db, loader);
+    control::AutoDj dj (engine, db, loader, { &deckA, &deckB });
+    dj.setSynchronousLoading (true);
+
+    juce::AudioBuffer<float> buffer (2, block);
+    float quietest = 1.0f;
+    double acc = 0.0;
+    int accN = 0;
+    auto renderSeconds = [&] (double seconds, const std::function<bool()>& until = {}) {
+        for (int i = 0; i < static_cast<int> (seconds * sr / block); ++i)
+        {
+            engine.getNextAudioBlock (juce::AudioSourceChannelInfo (&buffer, 0, block));
+            for (int k = 0; k < block; ++k)
+            {
+                acc += static_cast<double> (buffer.getSample (0, k)) * buffer.getSample (0, k);
+                if (++accN == static_cast<int> (sr / 2))
+                {
+                    quietest = std::min (quietest, static_cast<float> (std::sqrt (acc / accN)));
+                    acc = 0.0;
+                    accN = 0;
+                }
+            }
+            if (i % 4 == 0)
+                dj.tick();
+            if (until && until())
+                return true;
+        }
+        return false;
+    };
+
+    SECTION ("manual -> Autopilot -> Co-pilot -> Autopilot -> manual during a mix")
+    {
+        // Manual: the user is playing track 1 on deck A.
+        auto first = loader.decodeNow (juce::File (juce::String (db.track (ids[0])->filePath)));
+        REQUIRE (deckA.loadDecoded (ids[0], first.track).isEmpty());
+        deckA.play();
+        renderSeconds (5.0);
+        const auto before = engine.snapshot (0).positionSeconds;
+
+        // Autopilot takes over the playing deck: no restart, no gap.
+        REQUIRE (dj.start (brain::parseSessionRequest ("30 minutes house"), control::DjMode::autopilot, 3).empty());
+        CHECK (dj.status().currentDeck == 0);
+        CHECK (dj.status().currentId == ids[0]);
+        renderSeconds (0.5);
+        CHECK (engine.snapshot (0).playing);
+        CHECK (engine.snapshot (0).positionSeconds > before);
+        CHECK (dj.status().phase == control::AutoDjStatus::Phase::armed);
+
+        // Co-pilot: the planned mix is withdrawn and becomes a suggestion; the music continues.
+        dj.setMode (control::DjMode::copilot);
+        CHECK (dj.status().phase == control::AutoDjStatus::Phase::awaitingApproval);
+        CHECK (engine.snapshot (0).playing);
+        renderSeconds (2.0);
+        dj.approveNext();
+        CHECK (dj.status().phase == control::AutoDjStatus::Phase::armed);
+
+        // Back to Autopilot, then wait for the mix to start and switch to manual in the middle.
+        dj.setMode (control::DjMode::autopilot);
+        REQUIRE (renderSeconds (200.0, [&] { return dj.status().phase == control::AutoDjStatus::Phase::mixing; }));
+        renderSeconds (3.0);
+        dj.stop (false);
+        CHECK_FALSE (dj.active());
+        // The engine finishes the transition on its own: deck B carries on, deck A stops.
+        renderSeconds (40.0);
+        CHECK (engine.snapshot (1).playing);
+        CHECK_FALSE (engine.snapshot (0).playing);
+        CHECK (quietest > 0.01f);
+    }
+
+    SECTION ("Co-pilot 'prepare': the AI cues the next track, the user mixes, the AI follows")
+    {
+        dj.setCopilotLevel (control::CopilotLevel::prepare);
+        REQUIRE (dj.start (brain::parseSessionRequest ("30 minutes house"), control::DjMode::copilot, 5).empty());
+        renderSeconds (1.0);
+        const auto& st = dj.status();
+        REQUIRE (st.currentDeck == 0);
+        REQUIRE (st.nextId != 0);
+        // Prepared on deck B, nothing scheduled.
+        CHECK (deckB.trackId() == st.nextId);
+        CHECK (engine.masterSnapshot().activeScriptId == 0);
+        CHECK (st.transitionSummary.rfind ("Suggested:", 0) == 0);
+        const auto suggested = st.nextId;
+
+        // The user mixes: starts deck B, then stops deck A.
+        deckB.play();
+        renderSeconds (4.0);
+        deckA.pause();
+        renderSeconds (1.0);
+        CHECK (dj.status().currentDeck == 1);
+        CHECK (dj.status().currentId == suggested);
+        CHECK (dj.status().transitionsDone == 1);
+        CHECK (dj.status().nextId != 0);   // and suggests the following one
+        const auto t = db.transitions (dj.status().sessionId);
+        REQUIRE (t.size() == 1);
+        CHECK (t[0].technique == "manual");
+        CHECK (t[0].userOverride);
+        CHECK (quietest > 0.01f);
     }
 }

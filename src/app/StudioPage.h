@@ -37,6 +37,16 @@ private:
     juce::Label heading, subheading, requestCaption, parsedLabel, modeCaption, messageLabel, emptyHint;
     juce::TextEditor requestBox;
     juce::OwnedArray<juce::TextButton> presets;
+    // Beginner pickers (spec 12.2): they write the request text, which stays editable.
+    struct Picker
+    {
+        juce::Label caption;
+        juce::ComboBox box;
+    };
+    Picker genrePick, moodPick, energyPick, lengthPick, stylePick, sourcePick;
+    std::vector<std::int64_t> playlistIds;
+    void composeFromPickers();
+    void refreshPickers();
     juce::ComboBox modeBox;
     juce::TextButton startButton { "Start Autopilot" }, stopButton { "Stop" };
     juce::TextButton swapButton { "Pick another" }, approveButton { "Approve" }, mixNowButton { "Mix now" },

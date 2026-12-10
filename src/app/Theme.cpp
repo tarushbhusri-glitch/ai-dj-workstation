@@ -194,7 +194,7 @@ void Theme::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce
 
 juce::Font Theme::getTextButtonFont (juce::TextButton&, int buttonHeight)
 {
-    return juce::Font (buttonHeight < 24 ? Fonts::small() : Fonts::body()).boldened();
+    return juce::Font (buttonHeight < 24 ? Fonts::small() : buttonHeight >= 56 ? Fonts::title() : Fonts::body()).boldened();
 }
 
 void Theme::drawTableHeaderBackground (juce::Graphics& g, juce::TableHeaderComponent& header)

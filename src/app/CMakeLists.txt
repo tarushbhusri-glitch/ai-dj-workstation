@@ -8,6 +8,7 @@ juce_add_gui_app(AiDjWorkstation
     MICROPHONE_PERMISSION_ENABLED FALSE)
 
 target_sources(AiDjWorkstation PRIVATE
+    AiAssistantPanel.cpp
     AppServices.cpp
     DeckPanel.cpp
     DecksPage.cpp

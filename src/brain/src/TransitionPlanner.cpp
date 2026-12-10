@@ -211,6 +211,16 @@ TransitionPlan planTransition (const TransitionRequest& req, const core::EngineL
             exits.push_back ({ s.end, req.midSong ? 0.75 : 0.55, "the end of the " + lowerName (s.label),
                                "End of a " + lowerName (s.label) + " (mid-song exit)" });
         }
+        // The last 16 bars on the phrase grid: always a sensible place to start a blend, and the
+        // only one when the analysis found no outro (e.g. the track ends on a drop).
+        if (grids && ! fa.downbeats.empty())
+        {
+            const auto lastBar = downbeatAtOrBefore (fa, lenA - 0.05);
+            const auto t = shiftBars (fa, lastBar, -16.0);
+            if (t >= earliest && t > 0.5 * lenA
+                && std::none_of (exits.begin(), exits.end(), [&] (const Point& e) { return std::abs (e.t - t) < barA; }))
+                exits.push_back ({ downbeatAtOrBefore (fa, t + 0.01), 0.6, "the last 16 bars", "16 bars before the end" });
+        }
         if (exits.empty())
             exits.push_back ({ grids ? downbeatAtOrAfter (fa, earliest) : earliest, 0.5, "the next bar",
                                "no planned exit point left, mixing at the next bar" });

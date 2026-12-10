@@ -4,8 +4,11 @@ namespace aidj::app
 {
 
 DecksPage::DecksPage (AppServices& s)
-    : services (s), mixer (s.engine(), s.deck (0), s.deck (1)), trackBrowser (s, true)
+    : services (s), mixer (s.engine(), s.deck (0), s.deck (1)), trackBrowser (s, true), aiPanel (s)
 {
+    aiPanel.onLayoutChange = [this] { resized(); };
+    aiPanel.onMessage = [this] (const juce::String& m) { if (onMessage) onMessage (m); };
+    addAndMakeVisible (aiPanel);
     for (int i = 0; i < 2; ++i)
     {
         auto& panel = decks[static_cast<std::size_t> (i)];
@@ -33,7 +36,11 @@ DecksPage::~DecksPage() { stopTimer(); }
 void DecksPage::visibilityChanged()
 {
     if (isVisible())
+    {
+        timerCallback();   // show the current state at once, not one tick later
+        aiPanel.refresh();
         startTimerHz (30);
+    }
     else
         stopTimer();
 }
@@ -54,6 +61,14 @@ void DecksPage::timerCallback()
         w.setState (snaps[i]->positionSeconds, decks[static_cast<std::size_t> (i)]->markers (*snaps[i]));
     }
     mixer.update (a, b, master);
+    if (++aiRefreshCounter % 6 == 0)
+        aiPanel.refresh();   // ~5 Hz is plenty for text
+}
+
+void DecksPage::setSimpleMode (bool simple)
+{
+    for (auto& d : decks)
+        d->setSimpleMode (simple);
 }
 
 void DecksPage::paint (juce::Graphics& g) { g.fillAll (Colours::background); }
@@ -65,6 +80,8 @@ void DecksPage::resized()
     auto waveArea = area.removeFromTop (juce::jlimit (90, 200, h / 6));
     waves[0].setBounds (waveArea.removeFromTop (waveArea.getHeight() / 2).withTrimmedBottom (2));
     waves[1].setBounds (waveArea.withTrimmedTop (2));
+    area.removeFromTop (Spacing::gap);
+    aiPanel.setBounds (area.removeFromTop (aiPanel.preferredHeight()));
     area.removeFromTop (Spacing::gap);
 
     auto browserArea = area.removeFromBottom (juce::jlimit (140, 400, area.getHeight() * 32 / 100));

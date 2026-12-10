@@ -2,6 +2,8 @@
 
 #include "aidj/core/TimeFormat.h"
 
+#include <map>
+
 namespace aidj::app
 {
 
@@ -58,10 +60,35 @@ StudioPage::StudioPage (AppServices& s) : services (s)
         addAndMakeVisible (b);
     }
 
+    auto setupPicker = [this] (Picker& p, const char* caption, std::initializer_list<const char*> items) {
+        styleCaption (p.caption);
+        p.caption.setText (caption, juce::dontSendNotification);
+        int id = 1;
+        for (const auto* i : items)
+            p.box.addItem (i, id++);
+        p.box.setSelectedId (1, juce::dontSendNotification);
+        p.box.onChange = [this] { composeFromPickers(); };
+        addAndMakeVisible (p.caption);
+        addAndMakeVisible (p.box);
+    };
+    setupPicker (genrePick, "GENRE", { "Any genre" });
+    setupPicker (moodPick, "MOOD", { "Any mood", "uplifting", "happy", "groovy", "dark", "chill", "aggressive" });
+    setupPicker (energyPick, "ENERGY", { "Build to a peak, then ease off", "Warm-up", "Build up all the way", "Peak time",
+                                         "Steady", "Wind down", "Chilled" });
+    setupPicker (lengthPick, "LENGTH", { "1 hour", "30 minutes", "45 minutes", "90 minutes", "2 hours", "3 hours" });
+    setupPicker (stylePick, "MIXING STYLE", { "Smooth long blends", "Quick mixes", "Mid-song mixing (shorter plays)" });
+    setupPicker (sourcePick, "MUSIC", { "Whole library" });
+    sourcePick.box.onChange = [] {};   // the source does not change the text
+
     modeBox.addItem ("Autopilot: the AI plays the set", 1);
     modeBox.addItem ("Co-pilot: the AI suggests, you approve", 2);
     modeBox.setSelectedId (1, juce::dontSendNotification);
-    modeBox.onChange = [this] { startButton.setButtonText (modeBox.getSelectedId() == 1 ? "Start Autopilot" : "Start Co-pilot"); };
+    modeBox.onChange = [this] {
+        // Switching mode during a session is seamless (spec 10); otherwise it picks how to start.
+        if (services.autoDj().active())
+            services.autoDj().setMode (modeBox.getSelectedId() == 1 ? control::DjMode::autopilot : control::DjMode::copilot);
+        refresh();
+    };
 
     startButton.setColour (juce::TextButton::buttonColourId, Colours::ai.withAlpha (0.45f));
     startButton.onClick = [this] {
@@ -121,10 +148,68 @@ StudioPage::StudioPage (AppServices& s) : services (s)
 
 StudioPage::~StudioPage() { stopTimer(); }
 
+void StudioPage::refreshPickers()
+{
+    // Genres present in the library, most common first; playlists as music sources.
+    const auto keepGenre = genrePick.box.getText();
+    genrePick.box.clear (juce::dontSendNotification);
+    genrePick.box.addItem ("Any genre", 1);
+    try
+    {
+        std::map<std::string, int> counts;
+        for (const auto& t : services.db().tracks())
+            if (const auto g = t.effectiveGenre(); ! g.empty())
+                ++counts[g];
+        std::vector<std::pair<int, std::string>> sorted;
+        for (const auto& [g, n] : counts)
+            sorted.emplace_back (-n, g);
+        std::sort (sorted.begin(), sorted.end());
+        int id = 2;
+        for (const auto& [n, g] : sorted)
+            if (id < 40)
+                genrePick.box.addItem (juce::String::fromUTF8 (g.c_str()), id++);
+        const auto keepSource = sourcePick.box.getSelectedId();
+        sourcePick.box.clear (juce::dontSendNotification);
+        sourcePick.box.addItem ("Whole library", 1);
+        playlistIds.clear();
+        for (const auto& p : services.db().playlists())
+        {
+            playlistIds.push_back (p.id);
+            sourcePick.box.addItem ("Playlist: " + juce::String::fromUTF8 (p.name.c_str()) + " (" + juce::String (p.trackCount) + ")",
+                                    static_cast<int> (playlistIds.size()) + 1);
+        }
+        sourcePick.box.setSelectedId (keepSource > 0 && keepSource <= sourcePick.box.getNumItems() ? keepSource : 1,
+                                      juce::dontSendNotification);
+    }
+    catch (const std::exception&)
+    {
+    }
+    genrePick.box.setText (keepGenre.isNotEmpty() ? keepGenre : juce::String ("Any genre"), juce::dontSendNotification);
+}
+
+void StudioPage::composeFromPickers()
+{
+    juce::StringArray parts;
+    parts.add (lengthPick.box.getText());
+    if (genrePick.box.getSelectedId() > 1)
+        parts.add (genrePick.box.getText());
+    const char* arcs[] = { "build to a peak and then ease off", "warm up", "start chill and build up", "peak time",
+                           "keep it steady", "wind down", "chilled and relaxed" };
+    parts.add (arcs[juce::jlimit (0, 6, energyPick.box.getSelectedId() - 1)]);
+    if (moodPick.box.getSelectedId() > 1)
+        parts.add (moodPick.box.getText());
+    const char* styles[] = { "long blends", "quick mixes", "mid-song mixing" };
+    parts.add (styles[juce::jlimit (0, 2, stylePick.box.getSelectedId() - 1)]);
+    requestBox.setText (parts.joinIntoString (", "), true);
+}
+
 void StudioPage::visibilityChanged()
 {
     if (isVisible())
     {
+        refreshPickers();
+        if (requestBox.isEmpty())
+            requestBox.setText (services.lastRequest(), true);
         refresh();
         startTimerHz (10);
     }
@@ -145,13 +230,17 @@ juce::String StudioPage::startSession()
 {
     updateParsed();
     const auto mode = modeBox.getSelectedId() == 2 ? control::DjMode::copilot : control::DjMode::autopilot;
-    const auto error = services.autoDj().start (parsed, mode);
+    const auto source = sourcePick.box.getSelectedId();
+    const auto playlist = source > 1 && source - 2 < static_cast<int> (playlistIds.size()) ? playlistIds[static_cast<std::size_t> (source - 2)] : 0;
+    auto text = requestBox.getText();
+    if (text.trim().isEmpty())
+        text = "1 hour, build to a peak and then ease off";
+    const auto error = services.startAi (mode, text, playlist);
     if (onStatus)
-        onStatus (error.empty() ? juce::String (mode == control::DjMode::autopilot ? "Autopilot started" : "Co-pilot started")
-                                : utf8 (error),
-                  error.empty() ? Colours::ai : Colours::warning);
+        onStatus (error.isEmpty() ? juce::String (mode == control::DjMode::autopilot ? "Autopilot started" : "Co-pilot started") : error,
+                  error.isEmpty() ? Colours::ai : Colours::warning);
     refresh();
-    return utf8 (error);
+    return error;
 }
 
 void StudioPage::refresh()
@@ -177,9 +266,8 @@ void StudioPage::refresh()
     startButton.setButtonText (active ? juce::String ("Update plan")
                                       : modeBox.getSelectedId() == 1 ? juce::String ("Start Autopilot") : juce::String ("Start Co-pilot"));
     startButton.setTooltip (active ? "Apply the edited request: the AI re-plans the next track and transition" : juce::String());
-    modeBox.setEnabled (! active);
-    for (auto* p : presets)
-        p->setEnabled (! active);
+    modeBox.setSelectedId (active ? (st.mode == control::DjMode::autopilot ? 1 : 2) : modeBox.getSelectedId(), juce::dontSendNotification);
+    sourcePick.box.setEnabled (! active);
     stopButton.setEnabled (active);
     const bool canSteer = active && st.nextId != 0 && st.phase != Phase::mixing;
     swapButton.setEnabled (canSteer);
@@ -403,6 +491,19 @@ void StudioPage::resized()
         presetRow.removeFromLeft (Spacing::gap);
     }
     left.removeFromTop (Spacing::gap);
+    for (const auto& row : { std::array<Picker*, 3> { &genrePick, &moodPick, &energyPick }, std::array<Picker*, 3> { &lengthPick, &stylePick, &sourcePick } })
+    {
+        auto r = left.removeFromTop (16 + Spacing::smallControlHeight + 4);
+        const int w = (r.getWidth() - 2 * Spacing::gap) / 3;
+        for (auto* p : row)
+        {
+            auto cell = r.removeFromLeft (w);
+            r.removeFromLeft (Spacing::gap);
+            p->caption.setBounds (cell.removeFromTop (16));
+            p->box.setBounds (cell);
+        }
+        left.removeFromTop (6);
+    }
     parsedLabel.setBounds (left.removeFromTop (36));
     left.removeFromTop (Spacing::gap);
     modeCaption.setBounds (left.removeFromTop (18));

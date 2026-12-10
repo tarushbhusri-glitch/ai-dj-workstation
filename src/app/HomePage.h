@@ -13,7 +13,9 @@ public:
     explicit HomePage (AppServices& services);
     ~HomePage() override;
 
-    std::function<void()> onImport, onOpenDecks, onOpenLibrary;
+    std::function<void()> onImport, onOpenDecks, onOpenLibrary, onOpenStudio;
+    /** START MIXING / Continue a Mix: start the AI with this request text. */
+    std::function<void (const juce::String& request)> onStartMixing;
 
     void paint (juce::Graphics& g) override;
     void resized() override;
@@ -24,8 +26,11 @@ private:
     void refresh();
 
     AppServices& services;
-    juce::Label heading, subheading, status;
+    juce::Label heading, subheading, status, continueInfo;
+    juce::TextButton startButton { "START MIXING" }, createButton { "Create a Mix" }, continueButton { "Continue a Mix" },
+        exploreButton { "Explore Music" };
     juce::TextButton importButton { "Import music" }, decksButton { "Open the decks" }, libraryButton { "Browse library" };
+    juce::String continueRequest;
     struct Stat { juce::String label, value; };
     std::vector<Stat> stats;
 };

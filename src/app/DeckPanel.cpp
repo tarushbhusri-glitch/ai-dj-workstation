@@ -380,6 +380,24 @@ void DeckPanel::paint (juce::Graphics& g)
     }
 }
 
+void DeckPanel::setSimpleMode (bool simple)
+{
+    if (simpleMode == simple)
+        return;
+    simpleMode = simple;
+    std::vector<juce::Component*> advanced { &gridButton, &rangeBox, &keyDown, &keyUp, &keyReset, nudgeDown.get(), nudgeUp.get(),
+                                             &loopIn, &loopOut, &loopExit, &loopHalf, &loopDouble, &jumpBack, &jumpForward };
+    for (auto* h : hotCues)
+        advanced.push_back (h);
+    for (auto* b : loopButtons)
+        advanced.push_back (b);
+    for (auto* c : advanced)
+        if (c != nullptr)
+            c->setVisible (! simple);
+    resized();
+    repaint();
+}
+
 void DeckPanel::resized()
 {
     auto area = getLocalBounds().reduced (12);
@@ -424,11 +442,14 @@ void DeckPanel::resized()
     tempoCaption.setBounds (tempo.removeFromBottom (14));
     tempoFader.setBounds (tempo.withSizeKeepingCentre (40, tempo.getHeight()));
 
-    // Transport at the bottom
-    auto transport = area.removeFromBottom (std::min (44, std::max (32, area.getHeight() / 4)));
+    // Transport at the bottom (bigger in the beginner interface, which has nothing else here)
+    auto transport = simpleMode ? area.removeFromBottom (std::min (64, std::max (40, area.getHeight() / 2)))
+                                : area.removeFromBottom (std::min (44, std::max (32, area.getHeight() / 4)));
     cueButton.setBounds (transport.removeFromLeft (transport.getWidth() / 2).reduced (0, 0).withTrimmedRight (4));
     playButton.setBounds (transport.withTrimmedLeft (4));
     area.removeFromBottom (8);
+    if (simpleMode)
+        return;
 
     // Hot cues: 2 rows of 4
     const int rowH = std::max (22, std::min (40, (area.getHeight() - 20) / 4));

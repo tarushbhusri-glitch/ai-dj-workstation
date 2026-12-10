@@ -2,6 +2,9 @@
 
 #include "aidj/control/DemoLibrary.h"
 
+#include <algorithm>
+#include <cstdlib>
+
 namespace aidj::app
 {
 
@@ -39,6 +42,9 @@ AppServices::AppServices (control::AppPaths paths, bool openAudio)
 
     autoDjController = std::make_unique<control::AutoDj> (audioEngine, *database, trackLoader,
                                                           std::array<control::DeckController*, 2> { decks[0].get(), decks[1].get() });
+
+    autoDjController->setCopilotLevel (static_cast<control::CopilotLevel> (
+        std::clamp (std::atoi (database->setting ("ai.copilotLevel", "2").c_str()), 0, 2)));
 
     scannerListener = std::make_unique<ScannerListener> (*this);
     libraryScanner->addChangeListener (scannerListener.get());
@@ -104,6 +110,62 @@ std::int64_t AppServices::importNow (const juce::File& file, juce::String* error
         analysisService->analyseNow ({ id }, false);
     }
     return id;
+}
+
+juce::String AppServices::lastRequest()
+{
+    return juce::String::fromUTF8 (database->setting ("studio.lastRequest", "").c_str());
+}
+
+juce::String AppServices::startAi (control::DjMode mode, const juce::String& request, std::int64_t playlistId)
+{
+    const auto text = request.isNotEmpty() ? request : lastRequest();
+    database->setSetting ("studio.lastRequest", text.toStdString());
+    std::vector<std::int64_t> only;
+    if (playlistId > 0)
+        only = database->playlistTrackIds (playlistId);
+    if (playlistId > 0 && only.empty())
+        return "That playlist is empty";
+    const auto error = autoDjController->start (brain::parseSessionRequest (text.toStdString()), mode, 0, std::move (only));
+    sendChangeMessage();
+    return juce::String::fromUTF8 (error.c_str());
+}
+
+juce::String AppServices::switchMode (int mode)
+{
+    auto& dj = *autoDjController;
+    if (mode == 0)
+    {
+        if (dj.active())
+            dj.stop (false);
+        return {};
+    }
+    const auto m = mode == 2 ? control::DjMode::autopilot : control::DjMode::copilot;
+    if (dj.active())
+    {
+        dj.setMode (m);
+        return {};
+    }
+    return startAi (m);
+}
+
+int AppServices::currentMode() const
+{
+    const auto& dj = *autoDjController;
+    if (! dj.active())
+        return 0;
+    return dj.status().mode == control::DjMode::autopilot ? 2 : 1;
+}
+
+bool AppServices::beginnerInterface()
+{
+    return database->setting ("ui.level", "beginner") != "pro";
+}
+
+void AppServices::setBeginnerInterface (bool beginner)
+{
+    database->setSetting ("ui.level", beginner ? "beginner" : "pro");
+    sendChangeMessage();
 }
 
 int AppServices::createDemoTracks (int count, bool shortTracks)

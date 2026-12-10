@@ -139,3 +139,13 @@ usable model is chosen, "stem-style" transitions swap EQ bands (highs, mids, bas
 **D-027 (2026-12-10) - Demo tracks are synthesised in code.**
 New users (and CI) need music to try the AI DJ. The app writes clearly named synthetic WAVs with
 known tempo, key and structure instead of shipping or downloading any third-party audio.
+
+**D-028 (2026-12-10) - One AutoDj controller for every mode.**
+Manual is "AutoDj not active", Co-pilot and Autopilot differ only in who approves and who performs
+the transition. Mode changes therefore never reload a deck or restart playback; a transition that
+is already running is an engine script and finishes even if the AI is switched off mid-mix.
+
+**D-029 (2026-12-10) - Beginner interface is the default.**
+Spec 12.2 says not to expose complicated controls by default. Beginner hides hot cues, loops, beat
+jump, grid editing, key shift and nudge; Settings > Interface switches to Professional. The engine
+and data are the same in both.
