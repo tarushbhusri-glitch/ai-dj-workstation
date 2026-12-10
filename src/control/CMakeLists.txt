@@ -8,6 +8,7 @@ add_library(aidj_control STATIC
     src/DemoLibrary.cpp
     src/DeckController.cpp
     src/LibraryScanner.cpp
+    src/SessionReport.cpp
     src/TrackLoadService.cpp)
 add_library(aidj::control ALIAS aidj_control)
 target_include_directories(aidj_control PUBLIC include)

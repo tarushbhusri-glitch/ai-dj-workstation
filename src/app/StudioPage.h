@@ -24,6 +24,8 @@ public:
 
     /** Starts a session with the text in the request box (also used by the smoke test). */
     juce::String startSession();
+    /** Puts a request in the box (e.g. "play this request again" from the history). */
+    void setRequest (const juce::String& text) { requestBox.setText (text, true); }
 
 private:
     void timerCallback() override;

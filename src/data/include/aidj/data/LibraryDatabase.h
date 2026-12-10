@@ -253,6 +253,8 @@ public:
     void endSession (std::int64_t sessionId);
     void addSessionOverride (std::int64_t sessionId);
     [[nodiscard]] std::vector<SessionRecord> sessions (int limit = 100);
+    /** Deletes one session with its track list and transitions (feedback is kept). */
+    void deleteSession (std::int64_t sessionId);
     std::int64_t addSessionTrack (std::int64_t sessionId, std::int64_t trackId, const std::string& chosenBy);
     void endSessionTrack (std::int64_t sessionTrackId, bool skipped);
     [[nodiscard]] std::vector<SessionTrackRecord> sessionTracks (std::int64_t sessionId);

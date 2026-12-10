@@ -3,6 +3,7 @@
 #include "aidj/analysis/DemoTrack.h"
 #include "aidj/control/AnalysisService.h"
 #include "aidj/control/AutoDj.h"
+#include "aidj/control/SessionReport.h"
 #include "aidj/control/DemoLibrary.h"
 #include "aidj/control/DeckController.h"
 #include "aidj/control/LibraryScanner.h"
@@ -739,6 +740,19 @@ TEST_CASE ("Switching between Manual, Autopilot and Co-pilot never interrupts th
         CHECK (rated[0].rating == 1);
         CHECK (dj.preferences().signals() == 3);
         CHECK (quietest > 0.01f);
+        const auto sid = dj.status().sessionId;
         dj.stop (true);
+
+        // Session history report and CSV.
+        const auto text = control::sessionReport (db, sid);
+        CHECK (text.find ("Request: 30 minutes house") != std::string::npos);
+        CHECK (text.find ("Tracks (2)") != std::string::npos);
+        CHECK (text.find ("you rated it good") != std::string::npos);
+        const auto csv = control::sessionCsv (db, sid);
+        CHECK (std::count (csv.begin(), csv.end(), '\n') == 3);
+        CHECK (csv.find (",1\n") != std::string::npos);   // the rating of the transition
+        db.deleteSession (sid);
+        CHECK (db.sessionTracks (sid).empty());
+        CHECK (db.transitions (sid).empty());
     }
 }

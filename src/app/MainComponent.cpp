@@ -26,9 +26,13 @@ MainComponent::MainComponent (control::AppPaths paths, bool openAudio)
     planner = std::make_unique<SetPlannerPage> (*services);
     planner->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
     planner->onPlayed = [this] { showPage (Page::studio); };
-    history = std::make_unique<PlaceholderPage> (
-        "Session History",
-        "Past sessions, the tracks played and every transition will appear here once session recording is added.");
+    history = std::make_unique<HistoryPage> (*services);
+    history->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
+    history->onReuseRequest = [this] (const juce::String& request) {
+        studio->setRequest (request);
+        showPage (Page::studio);
+        setStatus ("The request is in the AI DJ Studio: press Start to play it again", Colours::ai);
+    };
 
     auto loadHandler = [this] (std::int64_t id, int deck) { loadToDeck (id, deck); };
     auto messageHandler = [this] (const juce::String& m) { setStatus (m); };

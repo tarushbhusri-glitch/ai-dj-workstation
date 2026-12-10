@@ -1044,6 +1044,19 @@ std::string LibraryDatabase::setting (const std::string& key, const std::string&
     return s.step() ? s.getText (0) : fallback;
 }
 
+void LibraryDatabase::deleteSession (std::int64_t sessionId)
+{
+    Database::Transaction tx (*db);
+    for (const char* sql : { "DELETE FROM transition WHERE session_id = ?1", "DELETE FROM session_track WHERE session_id = ?1",
+                             "DELETE FROM dj_session WHERE id = ?1" })
+    {
+        auto s = db->prepare (sql);
+        s.bind (1, sessionId);
+        s.run();
+    }
+    tx.commit();
+}
+
 void LibraryDatabase::deleteHistoryAndFeedback()
 {
     Database::Transaction tx (*db);

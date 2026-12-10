@@ -5,6 +5,7 @@
 
 #include "AppServices.h"
 #include "DecksPage.h"
+#include "HistoryPage.h"
 #include "HomePage.h"
 #include "LibraryPage.h"
 #include "SetPlannerPage.h"
@@ -70,7 +71,7 @@ private:
     std::unique_ptr<DecksPage> decksPage;
     std::unique_ptr<SettingsPage> settings;
     std::unique_ptr<StudioPage> studio;
-    std::unique_ptr<PlaceholderPage> history;
+    std::unique_ptr<HistoryPage> history;
     std::unique_ptr<SetPlannerPage> planner;
 
     juce::Label statusLabel, analysisLabel, modeLabel, deviceLabel, cpuLabel;

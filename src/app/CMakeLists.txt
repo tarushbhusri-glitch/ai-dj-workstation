@@ -12,6 +12,7 @@ target_sources(AiDjWorkstation PRIVATE
     AppServices.cpp
     DeckPanel.cpp
     DecksPage.cpp
+    HistoryPage.cpp
     HomePage.cpp
     LibraryPage.cpp
     Main.cpp
