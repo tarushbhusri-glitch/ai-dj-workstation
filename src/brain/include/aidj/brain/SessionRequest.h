@@ -5,6 +5,7 @@
 // into structured parameters with a deterministic rule-based parser (no cloud LLM), and
 // `describe()` echoes back what was understood so the user can confirm or edit it.
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,6 +39,12 @@ struct SessionRequest
     bool harmonicMixing = true;                 // prefer compatible keys
     bool longBlends = true;                     // smooth 16-32 bar blends vs. quicker 8 bar mixes
     bool midSong = false;                       // play shorter parts of each track, mixing mid-song
+    bool familiarFirst = false;                 // "start with familiar songs": played / rated tracks early
+    bool preferFavourites = false;              // lean on highly rated tracks throughout
+    std::vector<std::string> excludedGenres;    // "no techno"
+    std::vector<std::string> excludedArtists;   // set in the planner UI
+    std::vector<std::int64_t> excludedTrackIds;
+    std::vector<std::int64_t> favouriteTrackIds;   // always welcome (bonus), from the planner UI
     std::string originalText;
     std::vector<std::string> unrecognised;      // words that looked meaningful but were not understood
 

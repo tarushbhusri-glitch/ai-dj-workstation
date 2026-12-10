@@ -1202,6 +1202,39 @@ std::vector<TransitionRecord> LibraryDatabase::transitions (std::int64_t session
     return out;
 }
 
+std::vector<TransitionRecord> LibraryDatabase::ratedTransitions (int limit)
+{
+    auto s = db->prepare ("SELECT id, COALESCE(session_id, 0), COALESCE(outgoing_track_id, 0), COALESCE(incoming_track_id, 0),"
+                          " COALESCE(exit_s, 0), COALESCE(entry_s, 0), COALESCE(duration_s, 0), technique, tempo_settings,"
+                          " COALESCE(score, 0), score_breakdown, status, explanation, user_override, rating, created_at"
+                          " FROM transition WHERE rating IS NOT NULL ORDER BY id DESC LIMIT ?1");
+    s.bind (1, static_cast<std::int64_t> (limit));
+    std::vector<TransitionRecord> out;
+    while (s.step())
+    {
+        TransitionRecord r;
+        r.id = s.getInt (0);
+        r.sessionId = s.getInt (1);
+        r.outgoingTrackId = s.getInt (2);
+        r.incomingTrackId = s.getInt (3);
+        r.exitSeconds = s.getDouble (4);
+        r.entrySeconds = s.getDouble (5);
+        r.durationSeconds = s.getDouble (6);
+        r.technique = s.getText (7);
+        r.tempoSettings = s.getText (8);
+        r.score = s.getDouble (9);
+        r.scoreBreakdown = s.getText (10);
+        r.status = s.getText (11);
+        r.explanation = s.getText (12);
+        r.userOverride = s.getInt (13) != 0;
+        if (! s.isNull (14))
+            r.rating = static_cast<int> (s.getInt (14));
+        r.createdAt = s.getText (15);
+        out.push_back (std::move (r));
+    }
+    return out;
+}
+
 std::int64_t LibraryDatabase::addFeedback (const std::string& kind, const std::string& targetType, std::int64_t targetId,
                                            const std::string& value)
 {

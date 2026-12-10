@@ -71,6 +71,16 @@ std::string SessionRequest::describe() const
     }
     for (const auto& m : moods)
         s << " \xc2\xb7 " << m;
+    if (familiarFirst)
+        s << " \xc2\xb7 familiar tracks first";
+    if (preferFavourites)
+        s << " \xc2\xb7 favourites";
+    if (! excludedGenres.empty())
+    {
+        s << " \xc2\xb7 no ";
+        for (std::size_t i = 0; i < excludedGenres.size(); ++i)
+            s << (i == 0 ? "" : ", ") << excludedGenres[i];
+    }
     if (! longBlends)
         s << " \xc2\xb7 quick mixes";
     if (midSong)
@@ -116,9 +126,9 @@ SessionRequest parseSessionRequest (const std::string& input)
 
     //== Duration ===============================================================
     {
-        static const std::regex hoursMins (R"((\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\s*(?:and\s*)?(\d+)\s*(?:m|min|mins|minutes)?\b)");
-        static const std::regex hours (R"((\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b)");
-        static const std::regex mins (R"((\d+)\s*(?:m|min|mins|minute|minutes)\b)");
+        static const std::regex hoursMins (R"((\d+(?:\.\d+)?)[\s-]*(?:h|hr|hrs|hour|hours)\s*(?:and\s*)?(\d+)\s*(?:m|min|mins|minutes)\b)");
+        static const std::regex hours (R"((\d+(?:\.\d+)?)[\s-]*(?:h|hr|hrs|hour|hours)\b)");
+        static const std::regex mins (R"((\d+)[\s-]*(?:m|min|mins|minute|minutes)\b)");
         if (std::regex_search (t, m, hoursMins))
             r.durationMinutes = std::stod (m[1]) * 60.0 + std::stod (m[2]);
         else if (std::regex_search (t, m, hours))
@@ -169,17 +179,40 @@ SessionRequest parseSessionRequest (const std::string& input)
             { "soul", "soul" }, { "rap", "hip hop" }, { "trap", "trap" }, { "ambient", "ambient" },
             { "downtempo", "downtempo" }, { "lofi", "lo-fi" }, { "lo-fi", "lo-fi" }, { "reggaeton", "reggaeton" },
             { "afrobeats", "afrobeats" }, { "amapiano", "amapiano" }, { "minimal", "minimal" }, { "bollywood", "bollywood" },
+            { "commercial", "pop" }, { "chart", "pop" }, { "top 40", "pop" }, { "mainstream", "pop" }, { "latin", "latin" },
+            { "punjabi", "bhangra" }, { "bhangra", "bhangra" }, { "k-pop", "k-pop" }, { "rock", "rock" }, { "indie", "indie" },
         };
         std::string rest = t;
+        // Phrases that contain a genre word but are not a genre request.
+        for (const char* notGenre : { "house party", "house music party", "in-house", "trap door", "pop up", "pop-up" })
+            for (auto pos = rest.find (notGenre); pos != std::string::npos; pos = rest.find (notGenre))
+                rest.replace (pos, std::string (notGenre).size(), std::string (std::string (notGenre).size(), ' '));
         for (const auto& [word, name] : genres)
         {
-            if (has (rest, word))
+            while (has (rest, word))
             {
-                if (std::find (r.genres.begin(), r.genres.end(), name) == r.genres.end())
-                    r.genres.emplace_back (name);
+                // Find the whole-word occurrence.
+                std::size_t pos = 0;
+                const std::string w (word);
+                for (;; pos += w.size())
+                {
+                    pos = rest.find (w, pos);
+                    const bool startOk = pos == 0 || ! std::isalnum (static_cast<unsigned char> (rest[pos - 1]));
+                    const auto end = pos + w.size();
+                    const bool endOk = end >= rest.size() || ! std::isalnum (static_cast<unsigned char> (rest[end]));
+                    if (startOk && endOk)
+                        break;
+                }
+                // "no techno", "without dubstep", "not trap", "except pop" -> exclusion.
+                const auto before = rest.substr (pos >= 14 ? pos - 14 : 0, pos >= 14 ? 14 : pos);
+                const bool negated = before.find ("no ") != std::string::npos || before.find ("without ") != std::string::npos
+                                     || before.find ("not ") != std::string::npos || before.find ("except ") != std::string::npos
+                                     || before.find ("avoid ") != std::string::npos;
+                auto& list = negated ? r.excludedGenres : r.genres;
+                if (std::find (list.begin(), list.end(), name) == list.end())
+                    list.emplace_back (name);
                 // Remove the phrase so "deep house" does not also add "house".
-                auto pos = rest.find (word);
-                rest.replace (pos, std::string (word).size(), std::string (std::string (word).size(), ' '));
+                rest.replace (pos, w.size(), std::string (w.size(), ' '));
             }
         }
     }
@@ -202,9 +235,21 @@ SessionRequest parseSessionRequest (const std::string& input)
         r.arc = EnergyArc::steady;
     else if (has (t, "journey") || has (t, "peak and") || has (t, "up and down"))
         r.arc = EnergyArc::journey;
-    // "start chill and build up" -> build-up (explicit progression wins over the mood word).
-    if ((has (t, "start") || has (t, "begin")) && (has (t, "build") || has (t, "build up") || has (t, "end high")))
+    // Explicit progressions win over mood words: "start chill and build up", "increase the
+    // energy gradually and finish with high-energy dance tracks".
+    if (((has (t, "start") || has (t, "begin")) && (has (t, "build") || has (t, "build up") || has (t, "end high")))
+        || has (t, "increase the energy") || has (t, "increase energy") || has (t, "energy gradually")
+        || has (t, "gradually") || has (t, "finish with high") || has (t, "end with high") || has (t, "finish high"))
         r.arc = EnergyArc::buildUp;
+    if (has (t, "end on a high") && r.arc == EnergyArc::journey)
+        r.arc = EnergyArc::buildUp;
+
+    //== Familiarity and favourites ===============================================
+    if (has (t, "familiar") || has (t, "well known") || has (t, "well-known") || has (t, "crowd pleasers") || has (t, "hits")
+        || has (t, "classics"))
+        r.familiarFirst = true;
+    if (has (t, "favourites") || has (t, "favorites") || has (t, "my favourite") || has (t, "my favorite") || has (t, "top rated"))
+        r.preferFavourites = true;
 
     //== Vocals ================================================================
     if (has (t, "no vocals") || has (t, "instrumental") || has (t, "instrumentals") || has (t, "without vocals"))

@@ -493,3 +493,116 @@ TEST_CASE ("advanced transitions: vocal-aware, genre-adaptive, mid-song and loop
         CHECK (plan.endPos <= a.durationSeconds);
     }
 }
+
+TEST_CASE ("the spec's house party request is understood", "[brain][prefs]")
+{
+    const auto r = parseSessionRequest ("Create a 90-minute Bollywood and commercial music set for a house party. Start with familiar "
+                                        "songs, increase the energy gradually and finish with high-energy dance tracks.");
+    CHECK (r.durationMinutes == Approx (90.0));
+    CHECK (std::find (r.genres.begin(), r.genres.end(), "bollywood") != r.genres.end());
+    CHECK (std::find (r.genres.begin(), r.genres.end(), "pop") != r.genres.end());
+    CHECK (std::find (r.genres.begin(), r.genres.end(), "house") == r.genres.end());   // "house party" is not a genre
+    CHECK (r.arc == EnergyArc::buildUp);
+    CHECK (r.familiarFirst);
+    CHECK (r.targetEnergy (0.05) < r.targetEnergy (0.5));
+    CHECK (r.targetEnergy (0.5) < r.targetEnergy (0.98));
+    CHECK (r.targetEnergy (0.98) > 0.75);
+
+    const auto x = parseSessionRequest ("an hour of house, no techno and without dubstep");
+    CHECK (x.genres == std::vector<std::string> { "house" });
+    CHECK (std::find (x.excludedGenres.begin(), x.excludedGenres.end(), "techno") != x.excludedGenres.end());
+    CHECK (std::find (x.excludedGenres.begin(), x.excludedGenres.end(), "dubstep") != x.excludedGenres.end());
+    CHECK (x.describe().find ("no ") != std::string::npos);
+}
+
+TEST_CASE ("exclusions, favourites and familiar tracks shape the choice", "[brain][prefs]")
+{
+    std::vector<Candidate> lib;
+    for (int i = 1; i <= 8; ++i)
+        lib.push_back (makeTrack (i, 124.0, key (9, true), 0.5, i <= 4 ? "house" : "techno", "Artist " + std::to_string (i)));
+
+    SessionRequest r;
+    r.excludedGenres = { "techno" };
+    r.excludedArtists = { "artist 2" };
+    r.excludedTrackIds = { 3 };
+    TrackSelector sel (r, 7);
+    SelectionContext ctx;
+    const auto all = sel.rank (lib, ctx, 10);
+    REQUIRE_FALSE (all.empty());
+    for (const auto& c : all)
+    {
+        CHECK (c.trackId != 2);
+        CHECK (c.trackId != 3);
+        CHECK (c.trackId <= 4);   // no techno, even when relaxing
+    }
+    // Exclusions also hold when only excluded tracks are left.
+    ctx.played = { 1, 4 };
+    CHECK (sel.rank (lib, ctx, 10).empty());
+
+    // Favourites and "familiar first".
+    SessionRequest f;
+    f.favouriteTrackIds = { 6 };
+    TrackSelector fav (f, 7);
+    const auto favChoice = fav.rank (lib, SelectionContext {}, 1);
+    REQUIRE (favChoice.size() == 1);
+    CHECK (favChoice[0].trackId == 6);
+    CHECK (favChoice[0].explanation().find ("favourites") != std::string::npos);
+
+    lib[6].playCount = 12;   // track 7 is a crowd favourite
+    SessionRequest fam;
+    fam.familiarFirst = true;
+    TrackSelector familiar (fam, 7);
+    const auto famChoice = familiar.rank (lib, SelectionContext {}, 1);
+    REQUIRE (famChoice.size() == 1);
+    CHECK (famChoice[0].trackId == 7);
+}
+
+TEST_CASE ("feedback teaches the AI the user's taste", "[brain][prefs]")
+{
+    std::vector<Candidate> lib;
+    lib.push_back (makeTrack (1, 124.0, key (9, true), 0.5, "house", "Sunny"));
+    lib.push_back (makeTrack (2, 124.0, key (9, true), 0.5, "house", "Sunny"));
+    lib.push_back (makeTrack (3, 124.0, key (9, true), 0.5, "house", "Gloomy"));
+    lib.push_back (makeTrack (4, 124.0, key (9, true), 0.5, "house", "Gloomy"));
+
+    PreferenceModel m;
+    CHECK (m.empty());
+    m.learn ({ { "like", "track", 1, {} }, { "skip", "track", 3, {} }, { "dislike", "track", 3, {} },
+               { "transition_good", "transition", 10, toString (TransitionTechnique::filterFade) },
+               { "transition_good", "transition", 11, toString (TransitionTechnique::filterFade) },
+               { "transition_bad", "transition", 12, toString (TransitionTechnique::quickCut) } },
+             lib);
+    CHECK (m.signals() == 6);
+    CHECK (m.affinity (lib[0]).value > 0.5);
+    CHECK (m.affinity (lib[1]).value > 0.1);    // same artist as a liked track
+    CHECK (m.affinity (lib[2]).value < -0.5);
+    CHECK (m.affinity (lib[3]).value < 0.0);    // same artist as a disliked track
+    CHECK (m.affinity (lib[1]).value > m.affinity (lib[3]).value);
+    CHECK (m.techniqueBias (TransitionTechnique::filterFade) > 0.5);
+    CHECK (m.techniqueBias (TransitionTechnique::quickCut) < 0.0);
+    CHECK (m.describe().find ("filter fades") != std::string::npos);
+
+    // The selector now prefers the liked artist's other track over the disliked artist's.
+    SelectionContext ctx;
+    ctx.played = { 1, 3 };
+    TrackSelector sel (SessionRequest {}, 3);
+    sel.setPreferences (m);
+    const auto choice = sel.rank (lib, ctx, 2);
+    REQUIRE (choice.size() == 2);
+    CHECK (choice[0].trackId == 2);
+    CHECK (choice[0].explanation().find ("Sunny") != std::string::npos);
+
+    // Liked techniques win close calls in the planner.
+    const auto a = makeTrack (20, 124.0, key (9, true), 0.6);
+    const auto b = makeTrack (21, 124.0, key (2, false), 0.6);   // key clash: filter fade vs blend is close
+    TransitionRequest req;
+    req.from = &a;
+    req.to = &b;
+    req.fromPosition = 30.0;
+    const auto plain = planTransition (req);
+    req.techniqueBias[static_cast<std::size_t> (plain.technique)] = -1.0;
+    const auto nudged = planTransition (req);
+    REQUIRE (plain.ok());
+    REQUIRE (nudged.ok());
+    CHECK (nudged.score <= plain.score);
+}

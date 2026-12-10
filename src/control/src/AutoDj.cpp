@@ -106,6 +106,66 @@ void AutoDj::refreshLibrary()
     }
 }
 
+void AutoDj::relearn()
+{
+    std::vector<brain::FeedbackEvent> events;
+    for (const auto& f : db.feedback (2000))
+        if (f.targetType == "track")
+            events.push_back ({ f.kind, f.targetType, f.targetId, {} });
+    for (const auto& t : db.ratedTransitions (500))
+        if (t.rating && t.technique != "manual")
+            events.push_back ({ *t.rating > 0 ? "transition_good" : "transition_bad", "transition", t.id, t.technique });
+    prefs.learn (events, library);
+    state.learning = prefs.describe();
+    if (selector)
+        selector->setPreferences (prefs);
+}
+
+void AutoDj::makeSelector (std::uint64_t seed)
+{
+    selector.emplace (request, seed, weights_);
+    selector->setPreferences (prefs);
+}
+
+void AutoDj::setWeights (const brain::CompatibilityWeights& w)
+{
+    weights_ = w;
+    if (selector)
+        makeSelector (static_cast<std::uint64_t> (state.sessionId) * 7919u + played.size());
+}
+
+void AutoDj::rateCurrent (bool like)
+{
+    if (state.currentId == 0)
+        return;
+    db.addFeedback (like ? "like" : "dislike", "track", state.currentId);
+    relearn();
+    setMessage (like ? "Noted: more like this" : "Noted: less like this");
+    changed();
+}
+
+void AutoDj::skipCurrent()
+{
+    if (! active() || state.currentId == 0)
+        return;
+    db.addFeedback ("skip", "track", state.currentId);
+    relearn();
+    if (plan && plan->started)
+        return;   // already mixing out of it
+    if (next)
+        mixNow();
+}
+
+void AutoDj::rateLastTransition (bool good)
+{
+    if (lastTransitionId == 0)
+        return;
+    db.rateTransition (lastTransitionId, good ? 1 : -1);
+    relearn();
+    setMessage (good ? "Noted: good transition" : "Noted: that transition did not work");
+    changed();
+}
+
 const brain::Candidate* AutoDj::candidate (std::int64_t id) const
 {
     for (const auto& c : library)
@@ -159,7 +219,8 @@ std::string AutoDj::start (const brain::SessionRequest& req, DjMode mode, std::u
     request = req;
     if (seed == 0)
         seed = static_cast<std::uint64_t> (std::chrono::system_clock::now().time_since_epoch().count());
-    selector.emplace (request, seed);
+    relearn();
+    makeSelector (seed);
     played.clear();
     rejected.clear();
     recentArtists.clear();
@@ -392,8 +453,17 @@ void AutoDj::armTransition (bool mixNowRequested, double notBefore, bool perform
 {
     if (! next || ! nextLoaded || state.currentDeck < 0)
         return;
-    if (const auto m = engine.masterSnapshot(); m.activeScriptId != 0 && ! m.scriptFinished)
-        return;   // the previous script (tempo glide) is still running; tick() arms once it ends
+    if (const auto m = engine.masterSnapshot(); m.activeScriptId != 0 && ! m.scriptFinished && m.activeScriptId != cancelledScriptId)
+    {
+        // The previous script (tempo glide) is still running; tick() arms once it ends and
+        // remembers that the user asked for the mix now.
+        pendingMixNow = pendingMixNow || mixNowRequested;
+        pendingPerform = pendingPerform || perform;
+        return;
+    }
+    mixNowRequested = mixNowRequested || pendingMixNow;
+    perform = perform || pendingPerform;
+    pendingMixNow = pendingPerform = false;
     const int from = state.currentDeck, to = 1 - from;
     const auto& fromDeck = *decks[static_cast<std::size_t> (from)];
     const auto& toDeck = *decks[static_cast<std::size_t> (to)];
@@ -424,6 +494,7 @@ void AutoDj::armTransition (bool mixNowRequested, double notBefore, bool perform
     req.longBlends = request.longBlends;
     req.midSong = request.midSong;
     req.mixNow = mixNowRequested;
+    req.techniqueBias = prefs.techniqueBiases();
     auto p = brain::planTransition (req, engine.limits());
     if (! p.ok())
     {
@@ -431,9 +502,9 @@ void AutoDj::armTransition (bool mixNowRequested, double notBefore, bool perform
         return;
     }
 
-    if (! aiMixes() && ! perform)
+    if ((! aiMixes() || ! approved) && ! perform)
     {
-        // Co-pilot "prepare": cue the incoming deck at the entry point, tempo-matched, at full
+        // Co-pilot "prepare", or "mix on approval" before the user approved: cue the incoming deck at the entry point, tempo-matched, at full
         // volume and flat EQ; show the plan; the user performs the mix.
         for (const auto& c : p.setup)
             if (c.type == CommandType::seek || c.type == CommandType::setTempo || c.type == CommandType::setKeyLock
@@ -499,6 +570,7 @@ void AutoDj::cancelTransition (const char* status)
     if (! plan)
         return;
     engine.cancelScript();
+    cancelledScriptId = plan->scriptId;   // still published until the audio thread drops it
     if (! plan->started)
     {
         auto& toDeck = *decks[static_cast<std::size_t> (plan->toDeck)];
@@ -519,7 +591,10 @@ void AutoDj::finishTransition()
     resetDeckMixer (from);
     decks[static_cast<std::size_t> (to)]->syncOff();   // the old master stopped; keep the tempo, drop the lock
     if (plan)
+    {
         db.setTransitionStatus (plan->transitionId, "done");
+        lastTransitionId = plan->transitionId;
+    }
     plan.reset();
 
     if (currentSessionTrack != 0)
@@ -687,7 +762,7 @@ void AutoDj::adoptManualTransition (int newDeck)
     rec.status = "done";
     rec.userOverride = true;
     rec.explanation = next && next->trackId == newId ? "you mixed in the AI's suggestion" : "you chose and mixed this track";
-    db.addTransition (rec);
+    lastTransitionId = db.addTransition (rec);
     db.addSessionOverride (state.sessionId);
     if (! next || next->trackId != newId)
         db.addFeedback ("manual_choice", "track", newId);
@@ -772,7 +847,7 @@ void AutoDj::updateRequest (const brain::SessionRequest& r)
     request = r;
     state.request = request.describe();
     state.sessionTargetSeconds = request.durationMinutes * 60.0;
-    selector.emplace (request, static_cast<std::uint64_t> (state.sessionId) * 7919u + played.size());
+    makeSelector (static_cast<std::uint64_t> (state.sessionId) * 7919u + played.size());
     if (plan && plan->started)
     {
         setMessage ("Plan updated; it applies from the next track");

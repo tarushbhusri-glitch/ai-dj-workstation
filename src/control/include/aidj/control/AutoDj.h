@@ -72,6 +72,7 @@ struct AutoDjStatus
     int tracksPlayed = 0;
     int transitionsDone = 0;
     std::int64_t sessionId = 0;
+    std::string learning;              // what the feedback model has learned, plain English
 };
 
 [[nodiscard]] const char* toString (AutoDjStatus::Phase phase) noexcept;
@@ -108,6 +109,19 @@ public:
     void updateRequest (const brain::SessionRequest& request);
     /** Co-pilot: accept the suggestion (0) or choose one of the alternatives by track id. */
     void approveNext (std::int64_t trackId = 0);
+    /** Thumbs up / down for the track that is playing now (spec Part 9 feedback). */
+    void rateCurrent (bool like);
+    /** "Not this one": records a skip for the current track and mixes into the next now. */
+    void skipCurrent();
+    /** Thumbs up / down for the last finished transition (its technique is learned). */
+    void rateLastTransition (bool good);
+    /** Scoring weights for compatibility (Settings > AI DJ). Applies from the next choice. */
+    void setWeights (const brain::CompatibilityWeights& w);
+    [[nodiscard]] const brain::CompatibilityWeights& weights() const noexcept { return weights_; }
+    /** Re-reads feedback from the database and rebuilds the preference model. */
+    void relearn();
+    [[nodiscard]] const brain::PreferenceModel& preferences() const noexcept { return prefs; }
+
     /** Re-reads the library (after a scan / analysis). */
     void refreshLibrary();
     /** Marks the library as changed; it is re-read before the next choice. Cheap. */
@@ -141,6 +155,7 @@ private:
     void loadOnto (int deck, std::int64_t id, std::function<void (const std::string&)> done);
     void setMessage (std::string text);
     void changed();
+    void makeSelector (std::uint64_t seed);
 
     audio::AudioEngine& engine;
     data::LibraryDatabase& db;
@@ -149,6 +164,11 @@ private:
 
     AutoDjStatus state;
     std::optional<brain::TrackSelector> selector;
+    brain::PreferenceModel prefs;
+    brain::CompatibilityWeights weights_;
+    std::int64_t lastTransitionId = 0;
+    std::uint64_t cancelledScriptId = 0;
+    bool pendingMixNow = false, pendingPerform = false;
     brain::SessionRequest request;
     std::vector<brain::Candidate> library;
     std::vector<std::int64_t> played, rejected, sourceIds;

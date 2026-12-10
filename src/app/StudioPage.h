@@ -52,6 +52,11 @@ private:
     juce::TextButton swapButton { "Pick another" }, approveButton { "Approve" }, mixNowButton { "Mix now" },
         extendButton { "Play longer" }, emergencyButton { "Emergency stop" }, demoButton { "Add demo tracks" };
     juce::OwnedArray<juce::TextButton> alternativeButtons;
+    // Feedback (spec Part 9): teaches the AI the user's taste.
+    juce::TextButton likeButton { "Like" }, dislikeButton { "Dislike" }, skipNowButton { "Not this one" },
+        goodMixButton { "Good mix" }, badMixButton { "Bad mix" };
+    juce::Label learningLabel;
+    int ratedTransitions = -1;   // transitionsDone value when the last mix was rated
 
     juce::Rectangle<int> nowArea, nextArea, transitionArea, energyArea;
     brain::SessionRequest parsed;

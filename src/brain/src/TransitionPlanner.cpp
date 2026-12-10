@@ -402,6 +402,17 @@ TransitionPlan planTransition (const TransitionRequest& req, const core::EngineL
         }
     }
 
+    for (auto& c : cands)
+    {
+        const auto bias = std::clamp (req.techniqueBias[static_cast<std::size_t> (c.tech)], -1.0, 1.0);
+        if (bias != 0.0)
+        {
+            c.score *= 1.0 + 0.15 * bias;   // a nudge, never enough to beat a much better option
+            if (bias > 0.3)
+                c.reasons.push_back ("you have liked this kind of transition before");
+        }
+    }
+
     if (forced)
         for (auto& c : cands)
         {

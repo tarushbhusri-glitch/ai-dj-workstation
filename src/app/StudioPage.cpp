@@ -116,6 +116,29 @@ StudioPage::StudioPage (AppServices& s) : services (s)
     emergencyButton.setColour (juce::TextButton::buttonColourId, Colours::error.withAlpha (0.6f));
     emergencyButton.onClick = [this] { services.autoDj().emergencyStop(); refresh(); };
     emergencyButton.setTooltip ("Cancel the mix and fade everything out within a second");
+    likeButton.onClick = [this] { services.autoDj().rateCurrent (true); refresh(); };
+    likeButton.setTooltip ("More like this: the AI learns from your likes");
+    dislikeButton.onClick = [this] { services.autoDj().rateCurrent (false); refresh(); };
+    dislikeButton.setTooltip ("Less like this: the AI will pick tracks like it less often");
+    skipNowButton.onClick = [this] { services.autoDj().skipCurrent(); refresh(); };
+    skipNowButton.setTooltip ("Skip the playing track: the AI remembers it and mixes into the next one now");
+    goodMixButton.onClick = [this] {
+        services.autoDj().rateLastTransition (true);
+        ratedTransitions = services.autoDj().status().transitionsDone;
+        refresh();
+    };
+    goodMixButton.setTooltip ("The last transition sounded good: the AI will use this technique more");
+    badMixButton.onClick = [this] {
+        services.autoDj().rateLastTransition (false);
+        ratedTransitions = services.autoDj().status().transitionsDone;
+        refresh();
+    };
+    badMixButton.setTooltip ("The last transition did not work: the AI will use this technique less");
+    learningLabel.setFont (Fonts::small());
+    learningLabel.setColour (juce::Label::textColourId, Colours::textMuted);
+    for (auto* c : { (juce::Component*) &likeButton, (juce::Component*) &dislikeButton, (juce::Component*) &skipNowButton,
+                     (juce::Component*) &goodMixButton, (juce::Component*) &badMixButton, (juce::Component*) &learningLabel })
+        addAndMakeVisible (c);
     demoButton.onClick = [this] {
         const auto n = services.createDemoTracks (4, false);
         if (onStatus)
@@ -274,6 +297,16 @@ void StudioPage::refresh()
     mixNowButton.setEnabled (canSteer);
     extendButton.setEnabled (active && st.phase == Phase::armed);
     approveButton.setVisible (st.phase == Phase::awaitingApproval);
+    const bool playingTrack = active && st.currentId != 0;
+    likeButton.setEnabled (playingTrack);
+    dislikeButton.setEnabled (playingTrack);
+    skipNowButton.setEnabled (playingTrack && st.nextId != 0 && st.phase != Phase::mixing);
+    const bool canRateMix = st.transitionsDone > 0 && ratedTransitions != st.transitionsDone && st.phase != Phase::mixing;
+    goodMixButton.setEnabled (canRateMix);
+    badMixButton.setEnabled (canRateMix);
+    learningLabel.setText (st.learning.empty() ? juce::String ("The AI learns from your likes, skips and mix ratings")
+                                               : "Learning: " + utf8 (st.learning),
+                           juce::dontSendNotification);
     emergencyButton.setEnabled (active || services.engine().snapshot (0).playing || services.engine().snapshot (1).playing);
 
     const bool showAlts = active && st.mode == control::DjMode::copilot && st.phase != Phase::mixing;
@@ -523,6 +556,22 @@ void StudioPage::resized()
     }
 
     nowArea = right.removeFromTop (120);
+    right.removeFromTop (Spacing::gap);
+    {
+        auto fb = right.removeFromTop (Spacing::smallControlHeight + 2);
+        for (auto* b : { &likeButton, &dislikeButton, &skipNowButton })
+        {
+            b->setBounds (fb.removeFromLeft (b == &skipNowButton ? 120 : 80));
+            fb.removeFromLeft (Spacing::gap);
+        }
+        fb.removeFromLeft (Spacing::outer);
+        for (auto* b : { &goodMixButton, &badMixButton })
+        {
+            b->setBounds (fb.removeFromLeft (96));
+            fb.removeFromLeft (Spacing::gap);
+        }
+        learningLabel.setBounds (right.removeFromTop (18));
+    }
     right.removeFromTop (Spacing::gap);
     nextArea = right.removeFromTop (100);
     right.removeFromTop (Spacing::gap);

@@ -1,6 +1,7 @@
 #include "aidj/brain/TrackSelector.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <sstream>
 
@@ -35,6 +36,13 @@ bool bpmInRange (double bpm, const SessionRequest& r)
         if (bpm * m >= lo && bpm * m <= hi)
             return true;
     return false;
+}
+
+std::string lower (std::string s)
+{
+    for (auto& ch : s)
+        ch = static_cast<char> (std::tolower (static_cast<unsigned char> (ch)));
+    return s;
 }
 
 template <typename T>
@@ -74,9 +82,26 @@ bool TrackSelector::matchesRequest (const Candidate& c) const
     return true;
 }
 
+bool TrackSelector::excluded (const Candidate& c) const
+{
+    if (contains (request_.excludedTrackIds, c.id))
+        return true;
+    if (! c.artist.empty())
+        for (const auto& a : request_.excludedArtists)
+            if (lower (a) == lower (c.artist))
+                return true;
+    if (! c.genre.empty())
+        for (const auto& g : request_.excludedGenres)
+            if (genreSimilarity (g, c.genre) >= 0.85)
+                return true;
+    return false;
+}
+
 bool TrackSelector::eligible (const Candidate& c, const SelectionContext& ctx, bool strict) const
 {
     if (! c.analysed() || ! c.analysis->hasBeatgrid())
+        return false;
+    if (excluded (c))
         return false;
     if (c.durationSeconds > 0.0 && c.durationSeconds < 60.0)
         return false;   // jingles, loops and samples are not set material
@@ -144,6 +169,38 @@ Choice TrackSelector::evaluate (const Candidate& c, const SelectionContext& ctx)
 
     const auto variety = jitter (seed_, c.id, ctx.played.size());
 
+    // Personal taste: favourites picked in the planner, familiar tracks early in the set,
+    // and what the user's feedback taught the model. Added on top of the main score.
+    double personal = 0.0;
+    if (contains (request_.favouriteTrackIds, c.id))
+    {
+        personal += 8.0;
+        extra.emplace_back (0.96, "on your favourites list");
+    }
+    else if (request_.preferFavourites && c.rating >= 4)
+    {
+        personal += 5.0;
+    }
+    const bool familiar = c.playCount >= 2 || c.rating >= 4;
+    if (request_.familiarFirst && ctx.sessionProgress < 0.35)
+    {
+        if (familiar)
+        {
+            personal += 7.0;
+            extra.emplace_back (0.94, "a familiar track for the start of the set");
+        }
+        else
+        {
+            personal -= 3.0;
+        }
+    }
+    if (const auto a = prefs_.affinity (c); a.value != 0.0)
+    {
+        personal += 10.0 * a.value;
+        if (! a.reason.empty())
+            extra.emplace_back (a.value > 0 ? 0.93 : 0.4, a.reason);
+    }
+
     if (ctx.current == nullptr)
     {
         // Opening track: energy fit to the start of the arc, request fit, rating.
@@ -172,6 +229,9 @@ Choice TrackSelector::evaluate (const Candidate& c, const SelectionContext& ctx)
                                                                              : "brings the energy down as planned");
     }
 
+    // Personal taste takes the top 20 points so it can decide between musically similar tracks
+    // without overriding a clearly better mix.
+    ch.score = 0.8 * std::clamp (ch.score, 0.0, 100.0) + 20.0 * clamp01 (0.5 + personal / 20.0);
     std::stable_sort (extra.begin(), extra.end(), [] (const auto& a, const auto& b) { return a.first > b.first; });
     for (auto& e : extra)
         if (! contains (ch.reasons, e.second))

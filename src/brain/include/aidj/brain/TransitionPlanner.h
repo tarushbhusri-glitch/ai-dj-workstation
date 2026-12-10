@@ -21,6 +21,7 @@
 #include "aidj/brain/Compatibility.h"
 #include "aidj/core/Automation.h"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -46,6 +47,9 @@ struct TransitionRequest
     bool mixNow = false;                  // user pressed "Mix now": start at the next bar
     bool glideTempoBack = true;           // after the mix, ease the incoming track back to its own tempo
     std::optional<TransitionTechnique> force;   // override the automatic choice
+    /** Learned taste per technique (index = TransitionTechnique), -1..1: the user's thumbs up /
+        down on past transitions nudge the choice between otherwise similar options. */
+    std::array<double, 9> techniqueBias {};
     std::optional<Compatibility> compatibility; // computed if absent
 };
 

@@ -689,4 +689,41 @@ TEST_CASE ("Switching between Manual, Autopilot and Co-pilot never interrupts th
         CHECK (t[0].userOverride);
         CHECK (quietest > 0.01f);
     }
+
+    SECTION ("Feedback: likes, skips and transition ratings are stored and learned")
+    {
+        REQUIRE (dj.start (brain::parseSessionRequest ("30 minutes house"), control::DjMode::autopilot, 9).empty());
+        renderSeconds (1.0);
+        const auto first = dj.status().currentId;
+        REQUIRE (first != 0);
+        dj.rateCurrent (true);
+        CHECK (dj.preferences().signals() == 1);
+        CHECK (dj.status().learning.find ("learned from 1") != std::string::npos);
+
+        // "Not this one": skipped, and the AI mixes into the next track straight away.
+        const auto nextId = dj.status().nextId;
+        REQUIRE (nextId != 0);
+        dj.skipCurrent();
+        INFO ("phase " << control::toString (dj.status().phase) << " msg " << dj.status().message << " next " << dj.status().nextId << " cur " << dj.status().currentId);
+        const bool switched = renderSeconds (90.0, [&] { return dj.status().currentId == nextId; });
+        INFO ("after: phase " << control::toString (dj.status().phase) << " msg " << dj.status().message << " next " << dj.status().nextId << " cur " << dj.status().currentId << " trans " << dj.status().transitionSummary);
+        REQUIRE (switched);
+        bool sawSkip = false, sawLike = false;
+        for (const auto& f : db.feedback())
+        {
+            sawSkip = sawSkip || (f.kind == "skip" && f.targetId == first);
+            sawLike = sawLike || (f.kind == "like" && f.targetId == first);
+        }
+        CHECK (sawSkip);
+        CHECK (sawLike);
+
+        // Thumbs up for the transition that just happened.
+        dj.rateLastTransition (true);
+        const auto rated = db.ratedTransitions();
+        REQUIRE (rated.size() == 1);
+        CHECK (rated[0].rating == 1);
+        CHECK (dj.preferences().signals() == 3);
+        CHECK (quietest > 0.01f);
+        dj.stop (true);
+    }
 }

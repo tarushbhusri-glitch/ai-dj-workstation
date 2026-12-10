@@ -6,6 +6,7 @@
 // plain-English reasons (spec "explain its choices").
 
 #include "aidj/brain/Compatibility.h"
+#include "aidj/brain/Preferences.h"
 #include "aidj/brain/SessionRequest.h"
 
 #include <cstdint>
@@ -49,6 +50,14 @@ public:
     /** True if the track satisfies the hard filters of the request (genre, tempo, vocals). */
     [[nodiscard]] bool matchesRequest (const Candidate& track) const;
 
+    /** True if the request (or the planner) excludes this track outright: excluded genre,
+        artist or track. Excluded tracks are never chosen, not even when relaxing. */
+    [[nodiscard]] bool excluded (const Candidate& track) const;
+
+    /** Learned taste from feedback; nudges scores (spec Part 9 "learn from feedback"). */
+    void setPreferences (PreferenceModel model) { prefs_ = std::move (model); }
+    [[nodiscard]] const PreferenceModel& preferences() const noexcept { return prefs_; }
+
     [[nodiscard]] const SessionRequest& request() const noexcept { return request_; }
 
 private:
@@ -58,6 +67,7 @@ private:
     SessionRequest request_;
     std::uint64_t seed_;
     CompatibilityWeights weights_;
+    PreferenceModel prefs_;
 };
 
 } // namespace aidj::brain

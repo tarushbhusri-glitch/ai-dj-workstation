@@ -260,6 +260,8 @@ public:
     void setTransitionStatus (std::int64_t transitionId, const std::string& status);
     void rateTransition (std::int64_t transitionId, int rating);
     [[nodiscard]] std::vector<TransitionRecord> transitions (std::int64_t sessionId);
+    /** Transitions the user rated (thumbs), newest first, across all sessions. */
+    [[nodiscard]] std::vector<TransitionRecord> ratedTransitions (int limit = 500);
     std::int64_t addFeedback (const std::string& kind, const std::string& targetType, std::int64_t targetId,
                               const std::string& value = {});
     [[nodiscard]] std::vector<FeedbackRecord> feedback (int limit = 1000);
