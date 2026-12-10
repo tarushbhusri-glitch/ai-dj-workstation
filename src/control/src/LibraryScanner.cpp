@@ -23,6 +23,7 @@ void LibraryScanner::importFiles (const juce::Array<juce::File>& files)
     {
         std::scoped_lock l (lock);
         jobs.push_back ({ Job::Kind::files, files, {}, true, false });
+        ++pendingJobs;
     }
     wake.signal();
 }
@@ -32,6 +33,7 @@ void LibraryScanner::importFolder (const juce::File& folder, bool recursive, boo
     {
         std::scoped_lock l (lock);
         jobs.push_back ({ Job::Kind::folder, {}, folder, recursive, watch });
+        ++pendingJobs;
     }
     wake.signal();
 }
@@ -44,6 +46,7 @@ void LibraryScanner::rescanAll()
             if (j.kind == Job::Kind::rescan)
                 return;   // already queued
         jobs.push_back ({ Job::Kind::rescan, {}, {}, true, false });
+        ++pendingJobs;
     }
     wake.signal();
 }
@@ -309,6 +312,7 @@ void LibraryScanner::run()
         }
         currentProgress.store (-1.0);
         busy.store (false);
+        --pendingJobs;
         setActivity ({});
     }
 }

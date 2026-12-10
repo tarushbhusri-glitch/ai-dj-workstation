@@ -44,7 +44,8 @@ public:
     /** Re-checks every watched folder (new files) and every known track (missing / changed). */
     void rescanAll();
 
-    [[nodiscard]] bool isBusy() const noexcept { return busy.load(); }
+    /** True while a job is queued or running (so a caller that just queued one sees it as busy). */
+    [[nodiscard]] bool isBusy() const noexcept { return busy.load() || pendingJobs.load() > 0; }
     /** 0..1 progress of the current job, -1 when idle. */
     [[nodiscard]] double progress() const noexcept { return currentProgress.load(); }
     [[nodiscard]] juce::String currentActivity() const;
@@ -80,6 +81,7 @@ private:
     ScanReport report;
     juce::String activity;
     std::atomic<bool> busy { false };
+    std::atomic<int> pendingJobs { 0 };
     std::atomic<double> currentProgress { -1.0 };
     juce::WaitableEvent wake;
 };
