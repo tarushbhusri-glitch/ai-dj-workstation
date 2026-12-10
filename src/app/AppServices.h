@@ -62,6 +62,8 @@ public:
     juce::String startAi (control::DjMode mode, const juce::String& request = {}, std::int64_t playlistId = 0);
     /** Manual mode: the AI lets go; the music keeps playing. */
     void stopAi() { autoDjController->stop (false); }
+    /** Autopilot plays a planned set in order (Set Planner). */
+    juce::String playSet (const juce::String& request, std::vector<std::int64_t> trackIds);
     /** Switches mode from anywhere (decks page, studio, shortcuts) without interrupting audio. */
     juce::String switchMode (int mode);   // 0 manual, 1 co-pilot, 2 autopilot
     [[nodiscard]] int currentMode() const;   // same numbering

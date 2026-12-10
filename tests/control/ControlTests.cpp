@@ -690,6 +690,21 @@ TEST_CASE ("Switching between Manual, Autopilot and Co-pilot never interrupts th
         CHECK (quietest > 0.01f);
     }
 
+    SECTION ("A planned set is played in order, then the AI carries on by itself")
+    {
+        REQUIRE (dj.start (brain::parseSessionRequest ("30 minutes house"), control::DjMode::autopilot, 4, {}, { ids[2], ids[0] }).empty());
+        renderSeconds (1.0);
+        CHECK (dj.status().currentId == ids[2]);
+        CHECK (dj.status().nextId == ids[0]);
+        CHECK (dj.status().nextReason.find ("planned set") != std::string::npos);
+        CHECK (dj.status().queued == 0);
+        // Editing the queue mid-session re-plans the next track.
+        dj.setQueue ({ ids[1] });
+        renderSeconds (0.5);
+        CHECK (dj.status().nextId == ids[1]);
+        dj.stop (true);
+    }
+
     SECTION ("Feedback: likes, skips and transition ratings are stored and learned")
     {
         REQUIRE (dj.start (brain::parseSessionRequest ("30 minutes house"), control::DjMode::autopilot, 9).empty());

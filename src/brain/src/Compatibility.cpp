@@ -21,7 +21,7 @@ std::string lower (std::string s)
 /** Families of genres that mix well together. */
 int genreFamily (const std::string& g)
 {
-    static const std::array<std::pair<const char*, int>, 34> families { {
+    static const std::pair<const char*, int> families[] = {
         { "deep house", 1 }, { "tech house", 1 }, { "progressive house", 1 }, { "house", 1 }, { "disco", 1 },
         { "nu disco", 1 }, { "funky", 1 }, { "garage", 1 },
         { "techno", 2 }, { "minimal", 2 }, { "industrial", 2 }, { "hard techno", 2 },
@@ -29,8 +29,10 @@ int genreFamily (const std::string& g)
         { "drum and bass", 4 }, { "drum & bass", 4 }, { "dnb", 4 }, { "jungle", 4 }, { "breakbeat", 4 }, { "breaks", 4 },
         { "dubstep", 5 }, { "bass", 5 }, { "trap", 5 },
         { "hip hop", 6 }, { "hip-hop", 6 }, { "rap", 6 }, { "r&b", 6 }, { "rnb", 6 },
-        { "pop", 7 }, { "dance", 7 }, { "edm", 7 }, { "electro", 7 },
-    } };
+        { "pop", 7 }, { "dance", 7 }, { "edm", 7 }, { "electro", 7 }, { "k-pop", 7 },
+        { "bollywood", 8 }, { "bhangra", 8 }, { "desi", 8 }, { "punjabi", 8 }, { "filmi", 8 },
+        { "latin", 9 }, { "reggaeton", 9 }, { "afrobeats", 9 }, { "amapiano", 9 }, { "dancehall", 9 },
+    };
     for (const auto& [name, fam] : families)
         if (g.find (name) != std::string::npos)
             return fam;
@@ -85,7 +87,8 @@ double genreSimilarity (const std::string& a, const std::string& b)
     if (fa != 0 && fa == fb)
         return 0.7;
     if ((fa == 1 && fb == 2) || (fa == 2 && fb == 1) || (fa == 1 && fb == 7) || (fa == 7 && fb == 1)
-        || (fa == 2 && fb == 3) || (fa == 3 && fb == 2))
+        || (fa == 2 && fb == 3) || (fa == 3 && fb == 2) || (fa == 7 && fb == 8) || (fa == 8 && fb == 7)
+        || (fa == 7 && fb == 9) || (fa == 9 && fb == 7))
         return 0.5;   // neighbouring families
     return 0.2;
 }

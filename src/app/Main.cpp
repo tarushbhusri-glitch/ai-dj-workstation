@@ -223,6 +223,13 @@ private:
     {
         {
             auto& m = window->content();
+            // Set planner: plan a short set from the demo tracks.
+            m.showPage (MainComponent::Page::playlists);
+            if (m.plannerPage().planFor ("20 minute house set, start with familiar songs and build up") < 1)
+            {
+                ok = false;
+                notes << "set planner planned no tracks; ";
+            }
             if (screenshotDir != juce::File())
                 saveScreenshots (m);
             juce::String text;
@@ -244,7 +251,8 @@ private:
         const std::pair<MainComponent::Page, const char*> pages[] = {
             { MainComponent::Page::home, "home" },         { MainComponent::Page::library, "library" },
             { MainComponent::Page::decks, "decks" },       { MainComponent::Page::studio, "studio" },
-            { MainComponent::Page::settings, "settings" }
+            { MainComponent::Page::settings, "settings" }, { MainComponent::Page::playlists, "sets" },
+            { MainComponent::Page::history, "history" }
         };
         for (const auto& [page, name] : pages)
         {

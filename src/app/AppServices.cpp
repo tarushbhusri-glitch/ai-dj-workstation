@@ -131,6 +131,14 @@ juce::String AppServices::startAi (control::DjMode mode, const juce::String& req
     return juce::String::fromUTF8 (error.c_str());
 }
 
+juce::String AppServices::playSet (const juce::String& request, std::vector<std::int64_t> trackIds)
+{
+    auto r = brain::parseSessionRequest (request.toStdString());
+    const auto error = autoDjController->start (r, control::DjMode::autopilot, 0, {}, std::move (trackIds));
+    sendChangeMessage();
+    return juce::String::fromUTF8 (error.c_str());
+}
+
 juce::String AppServices::switchMode (int mode)
 {
     auto& dj = *autoDjController;

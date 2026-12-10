@@ -2,6 +2,7 @@
 // transition plans. Tracks are built from hand-written analyses so the expectations are exact.
 
 #include "aidj/brain/SessionRequest.h"
+#include "aidj/brain/SetPlanner.h"
 #include "aidj/brain/TrackSelector.h"
 #include "aidj/brain/TransitionPlanner.h"
 
@@ -605,4 +606,84 @@ TEST_CASE ("feedback teaches the AI the user's taste", "[brain][prefs]")
     REQUIRE (plain.ok());
     REQUIRE (nudged.ok());
     CHECK (nudged.score <= plain.score);
+}
+
+TEST_CASE ("the set planner plans, edits, re-plans and exports a whole set", "[brain][planner]")
+{
+    std::vector<Candidate> lib;
+    for (int i = 1; i <= 45; ++i)
+    {
+        auto c = makeTrack (i, 120.0 + (i % 5), key (i % 12, i % 2 == 0), 0.2 + 0.016 * i, i % 3 == 0 ? "pop" : "bollywood",
+                            "Artist " + std::to_string (i % 9));
+        c.playCount = (i >= 10 && i <= 13) || i == 19 ? 10 : 0;   // a few well-known tracks
+        lib.push_back (std::move (c));
+    }
+    lib.push_back (makeTrack (99, 124.0, key (9, true), 0.6, "techno"));
+
+    const auto request = parseSessionRequest ("Create a 90-minute Bollywood and commercial music set for a house party. Start with "
+                                              "familiar songs, increase the energy gradually and finish with high-energy dance tracks.");
+    SetPlanner planner (request, 11);
+    auto plan = planner.plan (lib);
+    REQUIRE (plan.entries.size() >= 10);
+    CHECK (plan.totalMinutes == Approx (90.0).margin (6.0));
+    CHECK (plan.targetMinutes == Approx (90.0));
+    // No repeats, no techno, energy rises from start to finish, familiar tracks open.
+    auto ids = plan.trackIds();
+    auto sorted = ids;
+    std::sort (sorted.begin(), sorted.end());
+    CHECK (std::adjacent_find (sorted.begin(), sorted.end()) == sorted.end());
+    CHECK (std::find (ids.begin(), ids.end(), 99) == ids.end());
+    const auto n = plan.entries.size();
+    double early = 0.0, late = 0.0;
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+        early += plan.entries[i].energy;
+        late += plan.entries[n - 1 - i].energy;
+    }
+    CHECK (late > early + 0.3);
+    CHECK (plan.entries[0].startMinutes == Approx (0.0));
+    CHECK (plan.entries[1].startMinutes > 0.0);
+    int familiarEarly = 0;
+    for (std::size_t i = 0; i < 3; ++i)
+        familiarEarly += lib[static_cast<std::size_t> (plan.entries[i].trackId - 1)].playCount > 0 ? 1 : 0;
+    CHECK (familiarEarly >= 2);
+    CHECK_FALSE (plan.entries[0].reason.empty());
+
+    // Lock the 6th track, remove the 3rd, re-plan everything after the first 2.
+    plan.entries[5].locked = true;
+    const auto lockedId = plan.entries[5].trackId;
+    const auto removedId = plan.entries[2].trackId;
+    const auto replanned = planner.replan (plan, 2, lib, { removedId });
+    REQUIRE (replanned.entries.size() >= 10);
+    CHECK (replanned.entries[0].trackId == plan.entries[0].trackId);
+    CHECK (replanned.entries[1].trackId == plan.entries[1].trackId);
+    const auto rids = replanned.trackIds();
+    CHECK (std::find (rids.begin(), rids.end(), removedId) == rids.end());
+    const auto lockedAt = std::find (rids.begin(), rids.end(), lockedId);
+    REQUIRE (lockedAt != rids.end());
+    CHECK (std::abs (std::distance (rids.begin(), lockedAt) - 5) <= 2);
+
+    // Manual edits and retiming.
+    auto edited = replanned;
+    const auto firstId = edited.entries[0].trackId;
+    moveEntry (edited, 0, 3);
+    CHECK (edited.entries[3].trackId == firstId);
+    removeEntry (edited, 3);
+    planner.retime (edited, lib);
+    CHECK (edited.entries[0].startMinutes == Approx (0.0));
+    CHECK (edited.totalMinutes < replanned.totalMinutes);
+
+    // Export.
+    const auto m3u = toM3u (plan, [] (std::int64_t id) { return "C:\\Music\\track" + std::to_string (id) + ".mp3"; },
+                            [] (std::int64_t id) { return "Artist - Track " + std::to_string (id); });
+    CHECK (m3u.rfind ("#EXTM3U\n", 0) == 0);
+    CHECK (std::count (m3u.begin(), m3u.end(), '\n') == static_cast<std::ptrdiff_t> (1 + 2 * plan.entries.size()));
+    const auto text = toText (plan, {});
+    CHECK (text.find ("Total") != std::string::npos);
+
+    // A request the library cannot fill explains itself.
+    SetPlanner tiny (parseSessionRequest ("3 hours of techno"), 2);
+    const auto small = tiny.plan (lib);
+    REQUIRE_FALSE (small.notes.empty());
+    CHECK (small.totalMinutes < 180.0);
 }

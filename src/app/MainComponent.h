@@ -7,6 +7,7 @@
 #include "DecksPage.h"
 #include "HomePage.h"
 #include "LibraryPage.h"
+#include "SetPlannerPage.h"
 #include "SettingsPage.h"
 #include "StudioPage.h"
 
@@ -27,6 +28,7 @@ public:
 
     AppServices& appServices() noexcept { return *services; }
     StudioPage& studioPage() noexcept { return *studio; }
+    SetPlannerPage& plannerPage() noexcept { return *planner; }
     void showPage (Page page);
     [[nodiscard]] Page currentPage() const noexcept { return page; }
 
@@ -69,6 +71,7 @@ private:
     std::unique_ptr<SettingsPage> settings;
     std::unique_ptr<StudioPage> studio;
     std::unique_ptr<PlaceholderPage> history;
+    std::unique_ptr<SetPlannerPage> planner;
 
     juce::Label statusLabel, analysisLabel, modeLabel, deviceLabel, cpuLabel;
     juce::uint32 statusTime = 0;

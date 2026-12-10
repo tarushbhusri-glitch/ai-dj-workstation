@@ -4,6 +4,7 @@
 add_library(aidj_brain STATIC
     src/Compatibility.cpp
     src/Preferences.cpp
+    src/SetPlanner.cpp
     src/SessionRequest.cpp
     src/TrackSelector.cpp
     src/TransitionPlanner.cpp)

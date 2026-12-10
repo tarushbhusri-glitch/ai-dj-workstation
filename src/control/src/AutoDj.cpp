@@ -82,12 +82,19 @@ bool AutoDj::active() const noexcept
 void AutoDj::refreshLibrary()
 {
     libraryDirty = false;
-    library.clear();
+    library = loadCandidates (db, sourceIds);
+}
+
+std::vector<brain::Candidate> loadCandidates (data::LibraryDatabase& db, const std::vector<std::int64_t>& onlyTracks)
+{
+    auto ids = onlyTracks;
+    std::sort (ids.begin(), ids.end());
+    std::vector<brain::Candidate> out;
     for (const auto& r : db.tracks())
     {
         if (r.status != data::TrackStatus::ok || r.analysisStatus != core::AnalysisStatus::done)
             continue;
-        if (! sourceIds.empty() && ! std::binary_search (sourceIds.begin(), sourceIds.end(), r.id))
+        if (! ids.empty() && ! std::binary_search (ids.begin(), ids.end(), r.id))
             continue;
         auto a = db.analysis (r.id);
         if (! a)
@@ -102,11 +109,12 @@ void AutoDj::refreshLibrary()
         c.rating = r.rating;
         c.playCount = r.playCount;
         c.analysis = std::make_shared<const core::TrackAnalysis> (std::move (*a));
-        library.push_back (std::move (c));
+        out.push_back (std::move (c));
     }
+    return out;
 }
 
-void AutoDj::relearn()
+brain::PreferenceModel learnPreferences (data::LibraryDatabase& db, const std::vector<brain::Candidate>& library)
 {
     std::vector<brain::FeedbackEvent> events;
     for (const auto& f : db.feedback (2000))
@@ -115,10 +123,50 @@ void AutoDj::relearn()
     for (const auto& t : db.ratedTransitions (500))
         if (t.rating && t.technique != "manual")
             events.push_back ({ *t.rating > 0 ? "transition_good" : "transition_bad", "transition", t.id, t.technique });
-    prefs.learn (events, library);
+    brain::PreferenceModel m;
+    m.learn (events, library);
+    return m;
+}
+
+void AutoDj::relearn()
+{
+    prefs = learnPreferences (db, library);
     state.learning = prefs.describe();
     if (selector)
         selector->setPreferences (prefs);
+}
+
+void AutoDj::setQueue (std::vector<std::int64_t> trackIds)
+{
+    queue_ = std::move (trackIds);
+    state.queued = static_cast<int> (queue_.size());
+    if (active() && ! (plan && plan->started) && state.currentDeck >= 0 && state.phase != Phase::starting)
+    {
+        // Follow the new plan from the next track on.
+        cancelTransition ("replanned");
+        next.reset();
+        nextLoaded = nextLoading = false;
+        chooseNext();
+    }
+    changed();
+}
+
+std::optional<brain::Choice> AutoDj::takeFromQueue (const brain::SelectionContext& ctx)
+{
+    while (! queue_.empty())
+    {
+        const auto id = queue_.front();
+        queue_.erase (queue_.begin());
+        state.queued = static_cast<int> (queue_.size());
+        const auto* c = candidate (id);
+        if (c == nullptr || ! c->analysed() || std::find (played.begin(), played.end(), id) != played.end()
+            || std::find (rejected.begin(), rejected.end(), id) != rejected.end() || id == state.currentId)
+            continue;
+        auto choice = selector->evaluateTrack (*c, ctx);
+        choice.reasons.insert (choice.reasons.begin(), "next in your planned set");
+        return choice;
+    }
+    return std::nullopt;
 }
 
 void AutoDj::makeSelector (std::uint64_t seed)
@@ -205,10 +253,14 @@ bool AutoDj::aiLoads() const noexcept
     return state.mode == DjMode::autopilot || state.copilotLevel != CopilotLevel::suggest;
 }
 
-std::string AutoDj::start (const brain::SessionRequest& req, DjMode mode, std::uint64_t seed, std::vector<std::int64_t> onlyTracks)
+std::string AutoDj::start (const brain::SessionRequest& req, DjMode mode, std::uint64_t seed, std::vector<std::int64_t> onlyTracks,
+                           std::vector<std::int64_t> plannedOrder)
 {
     if (active())
         stop (false);
+    queue_ = std::move (plannedOrder);
+    if (! queue_.empty() && ! onlyTracks.empty())
+        onlyTracks.insert (onlyTracks.end(), queue_.begin(), queue_.end());
     sourceIds = std::move (onlyTracks);
     std::sort (sourceIds.begin(), sourceIds.end());
     refreshLibrary();
@@ -234,6 +286,7 @@ std::string AutoDj::start (const brain::SessionRequest& req, DjMode mode, std::u
     state.copilotLevel = level;
     state.request = request.describe();
     state.sessionTargetSeconds = request.durationMinutes * 60.0;
+    state.queued = static_cast<int> (queue_.size());
 
     const auto m = engine.masterSnapshot();
     sampleRate = m.sampleRate;
@@ -270,6 +323,8 @@ std::string AutoDj::start (const brain::SessionRequest& req, DjMode mode, std::u
     // Choose and start the opening track.
     brain::SelectionContext ctx;
     auto choices = selector->rank (library, ctx, 6);
+    if (auto q = takeFromQueue (ctx))
+        choices.insert (choices.begin(), *q);
     if (choices.empty())
         return "None of the analysed tracks can be played (too short or missing a beat grid).";
     const auto opener = choices.front();
@@ -368,7 +423,7 @@ void AutoDj::chooseNext()
     const auto ratio = cur.tempoRatio > 0.0 ? cur.tempoRatio : 1.0;
     const auto remaining = cur.lengthSeconds > 0.0 ? (cur.lengthSeconds - cur.positionSeconds) / ratio : 0.0;
     state.sessionSeconds = sessionSeconds();
-    if (state.sessionSeconds + remaining >= state.sessionTargetSeconds)
+    if (queue_.empty() && state.sessionSeconds + remaining >= state.sessionTargetSeconds)
     {
         state.phase = Phase::finishing;
         state.nextId = 0;
@@ -390,6 +445,14 @@ void AutoDj::chooseNext()
         ctx.sessionProgress = std::clamp (state.sessionSeconds / std::max (1.0, state.sessionTargetSeconds), 0.0, 1.0);
     }
     auto choices = selector->rank (library, ctx, 6);
+    if (auto q = takeFromQueue (ctx))
+    {
+        choices.erase (std::remove_if (choices.begin(), choices.end(), [&] (const brain::Choice& c) { return c.trackId == q->trackId; }),
+                       choices.end());
+        choices.insert (choices.begin(), *q);
+        if (choices.size() > 6)
+            choices.resize (6);
+    }
     if (choices.empty())
     {
         state.phase = Phase::finishing;

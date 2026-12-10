@@ -34,6 +34,11 @@ enum class CopilotLevel
 };
 
 [[nodiscard]] const char* toString (DjMode mode) noexcept;
+
+/** Analysed, playable library tracks as the AI sees them (`onlyTracks` empty = all). */
+[[nodiscard]] std::vector<brain::Candidate> loadCandidates (data::LibraryDatabase& db, const std::vector<std::int64_t>& onlyTracks = {});
+/** The feedback model built from everything stored in the database. */
+[[nodiscard]] brain::PreferenceModel learnPreferences (data::LibraryDatabase& db, const std::vector<brain::Candidate>& library);
 [[nodiscard]] const char* toString (CopilotLevel level) noexcept;
 
 struct AutoDjStatus
@@ -73,6 +78,7 @@ struct AutoDjStatus
     int transitionsDone = 0;
     std::int64_t sessionId = 0;
     std::string learning;              // what the feedback model has learned, plain English
+    int queued = 0;                    // tracks left in the planned set
 };
 
 [[nodiscard]] const char* toString (AutoDjStatus::Phase phase) noexcept;
@@ -88,7 +94,12 @@ public:
         library. A deck that is already playing is taken over without interrupting it.
         Returns an error text (empty = started). */
     std::string start (const brain::SessionRequest& request, DjMode mode = DjMode::autopilot, std::uint64_t seed = 0,
-                       std::vector<std::int64_t> onlyTracks = {});
+                       std::vector<std::int64_t> onlyTracks = {}, std::vector<std::int64_t> plannedOrder = {});
+    /** The planned order to follow (a set from the Set Planner). The AI plays these in order,
+        skipping any that cannot be played, and chooses by itself once the queue is empty
+        (a "dynamic queue": it can be edited at any time during the session). */
+    void setQueue (std::vector<std::int64_t> trackIds);
+    [[nodiscard]] const std::vector<std::int64_t>& queue() const noexcept { return queue_; }
     /** Switches between Autopilot and Co-pilot during a session without touching the audio
         (spec 10: "switch modes without restarting the session"). */
     void setMode (DjMode mode);
@@ -156,6 +167,7 @@ private:
     void setMessage (std::string text);
     void changed();
     void makeSelector (std::uint64_t seed);
+    [[nodiscard]] std::optional<brain::Choice> takeFromQueue (const brain::SelectionContext& ctx);
 
     audio::AudioEngine& engine;
     data::LibraryDatabase& db;
@@ -168,6 +180,7 @@ private:
     brain::CompatibilityWeights weights_;
     std::int64_t lastTransitionId = 0;
     std::uint64_t cancelledScriptId = 0;
+    std::vector<std::int64_t> queue_;
     bool pendingMixNow = false, pendingPerform = false;
     brain::SessionRequest request;
     std::vector<brain::Candidate> library;

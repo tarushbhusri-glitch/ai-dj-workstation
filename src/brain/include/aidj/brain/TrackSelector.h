@@ -47,6 +47,12 @@ public:
     [[nodiscard]] std::vector<Choice> rank (const std::vector<Candidate>& library, const SelectionContext& context,
                                             std::size_t maxResults = 5) const;
 
+    /** Scores one specific track in this context (e.g. the next track of a planned set). */
+    [[nodiscard]] Choice evaluateTrack (const Candidate& track, const SelectionContext& context) const
+    {
+        return evaluate (track, context);
+    }
+
     /** True if the track satisfies the hard filters of the request (genre, tempo, vocals). */
     [[nodiscard]] bool matchesRequest (const Candidate& track) const;
 

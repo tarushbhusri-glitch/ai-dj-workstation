@@ -23,6 +23,9 @@ MainComponent::MainComponent (control::AppPaths paths, bool openAudio)
     settings = std::make_unique<SettingsPage> (*services);
     studio = std::make_unique<StudioPage> (*services);
     studio->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
+    planner = std::make_unique<SetPlannerPage> (*services);
+    planner->onStatus = [this] (const juce::String& text, juce::Colour colour) { setStatus (text, colour); };
+    planner->onPlayed = [this] { showPage (Page::studio); };
     history = std::make_unique<PlaceholderPage> (
         "Session History",
         "Past sessions, the tracks played and every transition will appear here once session recording is added.");
@@ -51,7 +54,7 @@ MainComponent::MainComponent (control::AppPaths paths, bool openAudio)
     applyInterfaceLevel();
 
     for (auto* c : std::initializer_list<juce::Component*> { home.get(), library.get(), decksPage.get(), settings.get(),
-                                                              studio.get(), history.get() })
+                                                              studio.get(), history.get(), planner.get() })
         addChildComponent (c);
 
     const std::pair<Page, const char*> items[] = { { Page::home, "Home" },
@@ -110,6 +113,7 @@ MainComponent::~MainComponent()
     settings.reset();
     studio.reset();
     history.reset();
+    planner.reset();
     services.reset();
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
@@ -121,20 +125,12 @@ void MainComponent::showPage (Page p)
     for (auto& item : nav)
         item.button->setToggleState (item.page == p, juce::dontSendNotification);
     home->setVisible (p == Page::home);
-    library->setVisible (p == Page::library || p == Page::playlists);
+    library->setVisible (p == Page::library);
+    planner->setVisible (p == Page::playlists);
     decksPage->setVisible (p == Page::decks);
     settings->setVisible (p == Page::settings);
     studio->setVisible (p == Page::studio);
     history->setVisible (p == Page::history);
-    if (p == Page::playlists)
-    {
-        // Playlists live in the library sidebar until the set planner arrives; open the first one.
-        const auto lists = services->db().playlists();
-        if (! lists.empty())
-            library->showSource ({ TrackSource::Kind::playlist, lists.front().id, juce::String::fromUTF8 (lists.front().name.c_str()) });
-        else
-            setStatus ("No playlists yet. Right-click tracks and choose Add to playlist, or use + New playlist.");
-    }
 }
 
 bool MainComponent::loadToDeck (std::int64_t trackId, int deck)
@@ -249,7 +245,7 @@ void MainComponent::resized()
     statusLabel.setBounds (status);
 
     for (auto* c : std::initializer_list<juce::Component*> { home.get(), library.get(), decksPage.get(), settings.get(),
-                                                              studio.get(), history.get() })
+                                                              studio.get(), history.get(), planner.get() })
         c->setBounds (area);
 }
 
